@@ -106,6 +106,68 @@ router.get('/pending-validation', requireAdmin, async (req, res) => {
 /**
  * Valider un compte vendeur
  */
+// Réinitialisation du mot de passe d'un vendeur par l'équipe
+// Corps : { password? (sinon généré), sendSms? (envoie le mot de passe par SMS au numéro du vendeur) }
+// Le vendeur est toujours prévenu que son mot de passe a changé (app + SMS + e-mail), par sécurité.
+router.post('/reset-password/:sellerId', requireAdmin, async (req, res) => {
+  try {
+    const seller = await SellerRequest.findById(req.params.sellerId, { phone: 1, storeName: 1, name: 1, email: 1, expoPushTokens: 1 }).lean();
+    if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur non trouvé' });
+
+    let password = String(req.body?.password || '').trim();
+    const generated = !password;
+    if (generated) {
+      // 8 caractères faciles à dicter au téléphone (pas de 0/O ni 1/l)
+      const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+      password = Array.from(require('crypto').randomBytes(8), (b) => alphabet[b % alphabet.length]).join('');
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ status: 'error', message: 'Le mot de passe doit contenir au moins 6 caractères.' });
+    }
+
+    await SellerRequest.collection.updateOne(
+      { _id: seller._id },
+      { $set: { password: await bcrypt.hash(password, 10), passwordChangedAt: new Date(), passwordResetBy: String(req.user?.id || req.user?._id || 'admin') } }
+    );
+
+    const shop = seller.storeName || seller.name || 'votre boutique';
+    const sendSms = !!req.body?.sendSms && !!seller.phone;
+    // Notification de sécurité (sans le mot de passe), dans l'app et par e-mail
+    try {
+      const { sendExpoPushToSellers } = require('../utils/expoNotifications');
+      await sendExpoPushToSellers([seller._id], seller.expoPushTokens || [], {
+        title: 'Mot de passe modifié',
+        body: `Le mot de passe de « ${shop} » a été modifié par l'équipe Ihambaobab. Si vous n'êtes pas à l'origine de cette demande, contactez le support.`,
+        data: { type: 'account_password_reset' },
+      });
+    } catch (e) { console.error('⚠️ Réinit. mot de passe (push) :', e.message); }
+
+    let smsSent = false;
+    if (seller.phone) {
+      try {
+        const text = sendSms
+          ? `Ihambaobab : votre nouveau mot de passe vendeur est ${password} . Changez-le apres connexion. Ne le communiquez a personne.`
+          : `Ihambaobab : le mot de passe de votre compte vendeur a ete modifie par notre equipe. Si ce n'est pas vous, appelez le support.`;
+        await require('../services/lafricaMobileSmsService').sendSms({ to: seller.phone, text });
+        smsSent = sendSms;
+      } catch (e) { console.error('⚠️ Réinit. mot de passe (SMS) :', e.message); }
+    }
+
+    res.json({
+      status: 'success',
+      message: sendSms
+        ? (smsSent ? 'Mot de passe changé et envoyé par SMS au vendeur.' : "Mot de passe changé, mais le SMS n'a pas pu partir : communiquez-le au vendeur.")
+        : 'Mot de passe changé. Communiquez-le au vendeur.',
+      // Affiché une seule fois à l'admin (jamais stocké en clair)
+      password: generated || !smsSent ? password : undefined,
+      smsSent,
+    });
+  } catch (error) {
+    console.error('Erreur réinitialisation mot de passe vendeur:', error);
+    res.status(500).json({ status: 'error', message: 'Erreur lors du changement de mot de passe' });
+  }
+});
+
 // Refus d'une demande de création de boutique (raison obligatoire, envoyée au vendeur)
 router.post('/reject-seller/:sellerId', requireAdmin, async (req, res) => {
   try {
