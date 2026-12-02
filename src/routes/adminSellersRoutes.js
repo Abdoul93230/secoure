@@ -108,7 +108,7 @@ router.get('/pending-validation', requireAdmin, async (req, res) => {
  */
 // Réinitialisation du mot de passe d'un vendeur par l'équipe
 // Corps : { password? (sinon généré), sendSms? (envoie le mot de passe par SMS au numéro du vendeur) }
-// Le vendeur est toujours prévenu que son mot de passe a changé (app + SMS + e-mail), par sécurité.
+// Le vendeur est toujours prévenu dans l'app que son mot de passe a changé ; SMS seulement si sendSms.
 router.post('/reset-password/:sellerId', requireAdmin, async (req, res) => {
   try {
     const seller = await SellerRequest.findById(req.params.sellerId, { phone: 1, storeName: 1, name: 1, email: 1, expoPushTokens: 1 }).lean();
@@ -142,12 +142,11 @@ router.post('/reset-password/:sellerId', requireAdmin, async (req, res) => {
       });
     } catch (e) { console.error('⚠️ Réinit. mot de passe (push) :', e.message); }
 
+    // SMS uniquement si l'admin a coché l'envoi (jamais d'SMS sinon)
     let smsSent = false;
-    if (seller.phone) {
+    if (sendSms) {
       try {
-        const text = sendSms
-          ? `Ihambaobab : votre nouveau mot de passe vendeur est ${password} . Changez-le apres connexion. Ne le communiquez a personne.`
-          : `Ihambaobab : le mot de passe de votre compte vendeur a ete modifie par notre equipe. Si ce n'est pas vous, appelez le support.`;
+        const text = `Ihambaobab : votre nouveau mot de passe vendeur est ${password} . Changez-le apres connexion. Ne le communiquez a personne.`;
         await require('../services/lafricaMobileSmsService').sendSms({ to: seller.phone, text });
         smsSent = sendSms;
       } catch (e) { console.error('⚠️ Réinit. mot de passe (SMS) :', e.message); }
