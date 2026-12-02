@@ -18,17 +18,36 @@ const SUBSCRIPTION_WORDS = /abonnement|subscription|expir|essai|trial|paiement|r
 const clean = (s, max = 220) => String(s || "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** Textes de chaque événement (titre, message app/e-mail, SMS court) */
-function messages(event, { storeName, reason }) {
+function messages(event, { storeName, reason, productCount = 0, published = 0 }) {
   const shop = clean(storeName, 60) || "votre boutique";
   const why = clean(reason);
   const isSubscription = SUBSCRIPTION_WORDS.test(why);
   switch (event) {
-    case "approved":
+    case "approved": {
+      // Première validation : le message dépend des produits déjà ajoutés et publiés
+      const welcome = `Bienvenue sur Ihambaobab ! « ${shop} » est maintenant active`;
+      const sms0 = `Ihambaobab : votre boutique ${clean(shop, 30)} est validee. Bienvenue !`;
+      if (published > 0) {
+        const one = published === 1;
+        return {
+          title: "Votre boutique est validée 🎉",
+          body: `${welcome} : ${one ? "votre produit est visible" : `vos ${published} produits sont visibles`} par les clients et ${one ? "peut" : "peuvent"} être commandé${one ? "" : "s"}.`,
+          sms: `${sms0} Vos produits sont visibles et peuvent etre commandes.`,
+        };
+      }
+      if (productCount > 0) {
+        return {
+          title: "Votre boutique est validée 🎉",
+          body: `${welcome}. ${productCount === 1 ? "Votre produit sera visible" : "Vos produits seront visibles"} par les clients dès ${productCount === 1 ? "sa" : "leur"} validation par notre équipe.`,
+          sms: `${sms0} Vos produits seront visibles des leur validation.`,
+        };
+      }
       return {
         title: "Votre boutique est validée 🎉",
-        body: `Bienvenue sur Ihambaobab ! « ${shop} » est maintenant active : vos produits sont visibles et peuvent être commandés.`,
-        sms: `Ihambaobab : votre boutique ${shop} est validee et active. Bienvenue ! Connectez-vous a l'app vendeur pour publier vos produits.`,
+        body: `${welcome}. Ajoutez vos premiers produits depuis l'app vendeur : dès leur publication, les clients pourront les voir et les commander.`,
+        sms: `${sms0} Ajoutez vos premiers produits dans l'app vendeur pour commencer a vendre.`,
       };
+    }
     case "reactivated":
       return {
         title: "Votre boutique est réactivée",
@@ -100,7 +119,19 @@ async function notifySellerAccount(sellerId, event, { reason } = {}) {
       { $set: { accountNotice: { event, at: new Date(), reason: clean(reason || seller.suspensionReason) || null } } }
     );
 
-    const msg = messages(event, { storeName: seller.storeName || seller.name, reason: reason ?? seller.suspensionReason });
+    // Nombre de produits du vendeur (message de bienvenue adapté s'il n'en a encore aucun)
+    let productCount = 0, published = 0;
+    if (event === "approved") {
+      try {
+        const { Produit } = require("../Models");
+        const mine = { Clefournisseur: seller._id, isDeleted: { $ne: true } };
+        [productCount, published] = await Promise.all([
+          Produit.countDocuments(mine),
+          Produit.countDocuments({ ...mine, isPublished: "Published" }),
+        ]);
+      } catch { /* message sans produits par défaut */ }
+    }
+    const msg = messages(event, { storeName: seller.storeName || seller.name, reason: reason ?? seller.suspensionReason, productCount, published });
     if (!msg) return;
     const sent = [];
 
