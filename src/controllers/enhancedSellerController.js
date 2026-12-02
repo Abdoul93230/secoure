@@ -628,12 +628,13 @@ const loginWithSubscriptionCheck = async (req, res) => {
       const isSubscriptionSuspension = isSubscriptionRelatedSuspension(suspensionReason);
 
       // ── Bloc admin explicite (raison renseignée, non liée à l'abonnement) ──
-      if (suspensionReason && !isSubscriptionSuspension) {
+      const isRejected = user.accountReview?.status === 'rejected';
+      if ((suspensionReason && !isSubscriptionSuspension) || isRejected) {
         return res.status(403).json({
           message: suspensionReason,
-          code: 'ACCOUNT_BLOCKED',
+          code: isRejected ? 'ACCOUNT_REJECTED' : 'ACCOUNT_BLOCKED',
           isAdminBlock: true,
-          accountStatus: 'blocked',
+          accountStatus: isRejected ? 'rejected' : 'blocked',
           suspensionReason,
         });
       }

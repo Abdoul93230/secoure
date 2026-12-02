@@ -106,6 +106,35 @@ router.get('/pending-validation', requireAdmin, async (req, res) => {
 /**
  * Valider un compte vendeur
  */
+// Refus d'une demande de création de boutique (raison obligatoire, envoyée au vendeur)
+router.post('/reject-seller/:sellerId', requireAdmin, async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (reason.length < 5) {
+      return res.status(400).json({ status: 'error', message: 'Indiquez la raison du refus (au moins 5 caractères).' });
+    }
+    const seller = await SellerRequest.findById(req.params.sellerId, { isvalid: 1, firstValidatedAt: 1 }).lean();
+    if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur non trouvé' });
+    if (seller.isvalid || seller.firstValidatedAt) {
+      return res.status(409).json({ status: 'error', message: 'Cette boutique a déjà été validée : utilisez « Suspendre » à la place.' });
+    }
+    await SellerRequest.collection.updateOne({ _id: seller._id }, {
+      $set: {
+        isvalid: false,
+        suspensionReason: `Demande refusée : ${reason}`,
+        suspensionDate: new Date(),
+        accountReview: { status: 'rejected', reason, at: new Date(), by: String(req.user?.id || req.user?._id || 'admin') },
+      },
+    });
+    await suspendSellerProducts(seller._id, 'admin_suspension').catch(() => {});
+    await require('../services/sellerAccountNotify').notifySellerAccount(seller._id, 'rejected', { reason });
+    res.json({ status: 'success', message: 'Demande refusée. Le vendeur a été prévenu avec la raison.' });
+  } catch (error) {
+    console.error('Erreur refus vendeur:', error);
+    res.status(500).json({ status: 'error', message: 'Erreur lors du refus' });
+  }
+});
+
 router.post('/validate-seller/:sellerId', requireAdmin, async (req, res) => {
   try {
     const { sellerId } = req.params;

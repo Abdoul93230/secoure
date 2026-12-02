@@ -1443,6 +1443,8 @@ sellerRequestSchema.index(
   { unique: true, name: "email_unique_si_renseigne", partialFilterExpression: { email: { $gt: "" } } }
 );
 
+// Notifie le vendeur à chaque activation / suspension / réactivation de son compte
+require("./services/sellerAccountHooks")(sellerRequestSchema);
 const SellerRequest = mongoose.model("SellerRequest", sellerRequestSchema);
 
 // ─── Notifications vendeur ────────────────────────────────────────────────────
