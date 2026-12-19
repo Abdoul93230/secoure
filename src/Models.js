@@ -1431,6 +1431,9 @@ const sellerRequestSchema = new mongoose.Schema(
     shippingOriginZoneId: { type: mongoose.Schema.Types.ObjectId, ref: "ZoneF", default: null },
     shippingTemplateId: { type: mongoose.Schema.Types.ObjectId, ref: "ShippingTemplate", default: null },
     expoPushTokens: { type: [String], default: [] },
+    // Essai gratuit : démarre à la première validation par l'équipe, pas à l'inscription
+    trialStartsOnApproval: { type: Boolean },
+    trialStartedAt: { type: Date },
   },
   { strict: false }
 );

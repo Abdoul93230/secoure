@@ -22,7 +22,13 @@ function reasonIn(update) {
 function eventFor(prev, next) {
   if (prev.isvalid === next) return null;
   // Déjà validé un jour (date mémorisée, ou suspendu auparavant) : c'est une réactivation
-  if (next) return prev.firstValidatedAt || prev.suspensionDate ? "reactivated" : "approved";
+  if (next) {
+    if (prev.firstValidatedAt) return "reactivated";
+    // Compte jamais validé dont l'essai attend la validation (ou vient d'être démarré par elle) :
+    // c'est une acceptation, même si une tâche automatique l'avait suspendu pendant l'attente
+    if (prev.trialStartsOnApproval || prev.trialStartedAt) return "approved";
+    return prev.suspensionDate ? "reactivated" : "approved";
+  }
   return "suspended";
 }
 
@@ -33,6 +39,8 @@ async function fire(Model, id, event, reason) {
     await Model.collection.updateOne({ _id: id }, { $min: { firstValidatedAt: new Date() } }).catch(() => {});
   }
   if (event === "approved" || event === "reactivated") {
+    // Essai gratuit : démarre à la première validation (sans effet s'il a déjà démarré)
+    await require("./sellerTrialStart").startTrialOnFirstApproval(id).catch((e) => console.error("[trial]", e?.message));
     // Mémorise la première validation (pour distinguer « acceptée » de « réactivée ») et efface un refus
     await Model.collection.updateOne(
       { _id: id },
@@ -46,8 +54,8 @@ module.exports = function attachSellerAccountHooks(schema) {
   // ── Documents enregistrés avec .save() ──
   schema.pre("save", async function () {
     if (this.isNew || !this.isModified("isvalid")) return;
-    const old = await this.constructor.collection.findOne({ _id: this._id }, { projection: { isvalid: 1, firstValidatedAt: 1, suspensionDate: 1 } });
-    this.$locals.accountPrev = old ? { isvalid: !!old.isvalid, firstValidatedAt: old.firstValidatedAt, suspensionDate: old.suspensionDate } : null;
+    const old = await this.constructor.collection.findOne({ _id: this._id }, { projection: { isvalid: 1, firstValidatedAt: 1, suspensionDate: 1, trialStartsOnApproval: 1, trialStartedAt: 1 } });
+    this.$locals.accountPrev = old ? { isvalid: !!old.isvalid, firstValidatedAt: old.firstValidatedAt, suspensionDate: old.suspensionDate, trialStartsOnApproval: old.trialStartsOnApproval, trialStartedAt: old.trialStartedAt } : null;
   });
   schema.post("save", async function (doc) {
     const prev = doc.$locals?.accountPrev;
@@ -61,10 +69,10 @@ module.exports = function attachSellerAccountHooks(schema) {
     const next = isvalidIn(this.getUpdate());
     if (next === undefined) return;
     // Passe par Mongoose : le filtre est converti (ex. identifiant texte → ObjectId)
-    const docs = await this.model.find(this.getFilter()).select("isvalid firstValidatedAt suspensionDate").limit(500).lean();
+    const docs = await this.model.find(this.getFilter()).select("isvalid firstValidatedAt suspensionDate trialStartsOnApproval trialStartedAt").limit(500).lean();
     this._accountPrev = docs
       .filter((d) => !!d.isvalid !== next)
-      .map((d) => ({ _id: d._id, isvalid: !!d.isvalid, firstValidatedAt: d.firstValidatedAt, suspensionDate: d.suspensionDate }));
+      .map((d) => ({ _id: d._id, isvalid: !!d.isvalid, firstValidatedAt: d.firstValidatedAt, suspensionDate: d.suspensionDate, trialStartsOnApproval: d.trialStartsOnApproval, trialStartedAt: d.trialStartedAt }));
     this._accountNext = next;
     this._accountReason = reasonIn(this.getUpdate());
   }

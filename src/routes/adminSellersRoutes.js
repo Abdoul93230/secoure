@@ -14,6 +14,7 @@ const {
 } = require('../controllers/subscriptionController');
 const { PricingPlan, SellerRequest } = require('../Models');
 const SubscriptionQueue = require('../models/Abonnements/SubscriptionQueue');
+const { startTrialOnFirstApproval } = require('../services/sellerTrialStart');
 const { suspendSellerProducts, restoreSellerProductsIfEligible } = require('../utils/sellerProductSync');
 const { features } = require('process');
 
@@ -48,6 +49,20 @@ const requireAdmin = (req, res, next) => {
 /**
  * Lister les vendeurs en attente de validation
  */
+// Nombre de demandes de boutique en attente de validation (badge du menu admin)
+router.get('/pending-count', requireAdmin, async (req, res) => {
+  try {
+    const count = await SellerRequest.countDocuments({
+      isvalid: false,
+      trialStartsOnApproval: true,
+      'accountReview.status': { $ne: 'rejected' },
+    });
+    res.json({ status: 'success', count });
+  } catch (error) {
+    res.status(500).json({ status: 'error', message: error.message });
+  }
+});
+
 router.get('/pending-validation', requireAdmin, async (req, res) => {
   try {
     const { page = 1, limit = 20, search = '' } = req.query;
@@ -216,6 +231,9 @@ router.post('/validate-seller/:sellerId', requireAdmin, async (req, res) => {
       });
     }
 
+    // Première validation : l'essai gratuit démarre maintenant (même si l'attente a dépassé sa durée)
+    await startTrialOnFirstApproval(sellerId);
+
     const activePlan = await findValidActivePlan(sellerId);
     if (!activePlan) {
       return res.status(403).json({
@@ -351,6 +369,8 @@ router.post('/reactivate-seller/:sellerId', requireAdmin, async (req, res) => {
         message: 'Ce compte est déjà actif'
       });
     }
+
+    await startTrialOnFirstApproval(sellerId); // compte jamais validé : l'essai démarre maintenant
 
     const activePlan = await PricingPlan.findOne({
       storeId: sellerId,

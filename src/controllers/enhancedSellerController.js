@@ -300,6 +300,12 @@ const createSellerWithSubscription = async (req, res) => {
       phone = verified.identifier;
     }
 
+    // Convention : region = pays, city = région (anciennes versions de l'app envoyaient l'inverse)
+    {
+      const { COUNTRIES } = require('../services/sellerLocationFix');
+      if (COUNTRIES.includes(city) && !COUNTRIES.includes(region)) [region, city] = [city, region];
+    }
+
     // ── 2. Champs obligatoires ────────────────────────────────────────────────
     const resolvedPlanType = ['Starter', 'Pro', 'Business'].includes(planType) ? planType : 'Starter';
 
@@ -414,6 +420,8 @@ const createSellerWithSubscription = async (req, res) => {
       isvalid: false,
       onboardingCompleted: false,
       accountCreatedAt: new Date(),
+      // L'essai gratuit démarre à la validation par l'équipe, pas maintenant
+      trialStartsOnApproval: true,
     });
 
     const savedSeller = await newSeller.save();
@@ -427,8 +435,15 @@ const createSellerWithSubscription = async (req, res) => {
         trialEndsAt: subscriptionResult.subscription.endDate
       });
 
-      const trialMonths = 1;
+      const trialMonths = Math.max(1, Math.round(
+        (new Date(subscriptionResult.subscription.endDate) - new Date(subscriptionResult.subscription.startDate)) / (30 * 24 * 3600 * 1000)
+      ));
       const trialLabel = `${trialMonths} mois`;
+
+      // Prévenir l'équipe qu'une demande attend une validation
+      require('../services/adminSignupAlert').notifyAdminsNewSeller(
+        { ...savedSeller.toObject(), ownerIdentity: ownerIdentityUrl }
+      );
 
       return res.status(201).json({
         status: "success",
@@ -447,7 +462,9 @@ const createSellerWithSubscription = async (req, res) => {
             status: 'trial',
             startDate: subscriptionResult.subscription.startDate,
             endDate: subscriptionResult.subscription.endDate,
-            daysRemaining: Math.ceil((subscriptionResult.subscription.endDate - new Date()) / (1000 * 60 * 60 * 24)),
+            // L'essai ne court pas encore : il démarre à la validation de la boutique
+            startsOnApproval: true,
+            daysRemaining: trialMonths * 30,
             trialMonths,
             benefits: resolvedPlanType === 'Starter'
               ? [
@@ -504,8 +521,9 @@ const createSellerWithSubscription = async (req, res) => {
             ]
           },
           importantNotes: [
-            "🆓 Votre période d'essai de 3 mois commence maintenant",
-            "⏰ Vous pouvez renouveler jusqu'à 30 jours avant l'expiration",
+            `🆓 Votre essai gratuit de ${trialLabel} commencera le jour où votre boutique sera validée`,
+            "⏳ Notre équipe vérifie votre dossier (24 à 48 h ouvrées en général)",
+            "⏰ Vous pourrez renouveler jusqu'à 30 jours avant la fin de l'essai",
             "🔄 Vos paramètres et données seront conservés lors du renouvellement",
             "💡 Profitez de cette période pour explorer toutes les fonctionnalités"
           ]
@@ -636,6 +654,23 @@ const loginWithSubscriptionCheck = async (req, res) => {
           isAdminBlock: true,
           accountStatus: isRejected ? 'rejected' : 'blocked',
           suspensionReason,
+        });
+      }
+
+      // ── Compte jamais validé (essai pas encore démarré) : toujours « en attente » ──
+      // Même si une ancienne tâche automatique l'avait marqué suspendu pendant l'attente.
+      if (user.trialStartsOnApproval) {
+        return res.status(403).json({
+          message: "Votre compte est en attente de validation administrative.",
+          accountStatus: 'pending_validation',
+          suspensionReason: null,
+          nextSteps: [
+            "Votre dossier est en cours de vérification par nos équipes",
+            "Vous serez prévenu par notification, SMS ou e-mail dès la validation",
+            "Votre essai gratuit démarrera le jour de la validation",
+            "Délai moyen de validation : 24 à 48 h ouvrées",
+          ],
+          completeStatus,
         });
       }
 

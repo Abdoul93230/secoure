@@ -1160,7 +1160,11 @@ const suspendExpiredAccounts = async () => {
     
     console.log({ expiredQueues, gracePeriodEnd });
 
+    const { pendingTrialSellerIds } = require('../services/sellerTrialStart');
+    const pendingIds = await pendingTrialSellerIds(expiredQueues.map((q) => q.storeId));
+
     for (const queue of expiredQueues) {
+      if (pendingIds.has(String(queue.storeId))) continue; // en attente de validation
       // Vérifier s'il n'y a pas d'abonnement payé en attente
       const hasValidPayment = queue.queuedSubscriptions.some(
         q => q.status === 'payment_verified'
@@ -1352,10 +1356,14 @@ const startGracePeriod = async () => {
     const now = new Date();
 
     // Trouver les abonnements qui viennent d'expirer
-    const expiredSubscriptions = await PricingPlan.find({
+    const expiredAll = await PricingPlan.find({
       endDate: { $lt: now },
       status: { $in: ['active', 'trial'] }
     });
+    // Comptes en attente de validation : l'essai démarrera à la validation, il n'expire pas
+    const { pendingTrialSellerIds } = require('../services/sellerTrialStart');
+    const pendingIds = await pendingTrialSellerIds(expiredAll.map((s) => s.storeId));
+    const expiredSubscriptions = expiredAll.filter((s) => !pendingIds.has(String(s.storeId)));
 
     for (const subscription of expiredSubscriptions) {
       // Marquer comme expiré

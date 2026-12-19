@@ -31,8 +31,32 @@ const COOLDOWN_SMS    = 120 * 1000;       // 120 s
 const MAX_ATTEMPTS    = 5;
 const SMS_ALLOWED     = ['+227', '+229'];
 
-// Stockage en mémoire { key → { otp, expiresAt, sentAt, attempts } }
-const store = new Map();
+// Stockage MongoDB (survit aux redémarrages / redéploiements du serveur).
+// Le code n'est jamais enregistré en clair (empreinte SHA-256) ; MongoDB supprime
+// automatiquement l'entrée à son expiration (index TTL sur expiresAt).
+const mongoose = require('mongoose');
+const crypto   = require('crypto');
+const hashOtp  = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+const registerOtpSchema = new mongoose.Schema({
+  key:       { type: String, required: true, unique: true },
+  otpHash:   { type: String, required: true },
+  expiresAt: { type: Date, required: true },
+  sentAt:    { type: Date, required: true },
+  attempts:  { type: Number, default: 0 },
+});
+registerOtpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+const RegisterOtp = mongoose.models.RegisterOtp || mongoose.model('RegisterOtp', registerOtpSchema);
+
+const store = {
+  get:    (key) => RegisterOtp.findOne({ key }).lean(),
+  set:    (key, { otp, expiresAt, sentAt }) => RegisterOtp.updateOne(
+    { key },
+    { $set: { otpHash: hashOtp(otp), expiresAt: new Date(expiresAt), sentAt: new Date(sentAt), attempts: 0 } },
+    { upsert: true }
+  ),
+  delete: (key) => RegisterOtp.deleteOne({ key }),
+  bumpAttempts: (key) => RegisterOtp.updateOne({ key }, { $inc: { attempts: 1 } }),
+};
 
 const gen6 = () => String(require("crypto").randomInt(100000, 1000000));
 
@@ -116,15 +140,15 @@ const sendOtp = async (req, res) => {
   }
 
   // ── Cooldown ───────────────────────────────────────────────────────────────
-  const prev    = store.get(key);
+  const prev    = await store.get(key);
   const cooldown = method === 'email' ? COOLDOWN_EMAIL : COOLDOWN_SMS;
-  if (prev && Date.now() - prev.sentAt < cooldown) {
-    const wait = Math.ceil((cooldown - (Date.now() - prev.sentAt)) / 1000);
+  if (prev && Date.now() - new Date(prev.sentAt).getTime() < cooldown) {
+    const wait = Math.ceil((cooldown - (Date.now() - new Date(prev.sentAt).getTime())) / 1000);
     return res.status(429).json({ message: `Attendez ${wait}s avant de renvoyer.`, wait });
   }
 
   const otp = gen6();
-  store.set(key, { otp, expiresAt: Date.now() + OTP_TTL_MS, sentAt: Date.now(), attempts: 0 });
+  await store.set(key, { otp, expiresAt: Date.now() + OTP_TTL_MS, sentAt: Date.now() });
 
   // ── Envoi ──────────────────────────────────────────────────────────────────
   let channelLabel = method === 'email' ? 'email' : 'SMS';
@@ -150,7 +174,7 @@ const sendOtp = async (req, res) => {
           });
           channelLabel = 'SMS';
         } else {
-          store.delete(key);
+          await store.delete(key);
           return res.status(502).json({
             message: "Impossible d'envoyer le code par WhatsApp. Utilisez votre email.",
             error: whatsappOtp.getErrorMessage(waErr),
@@ -166,7 +190,7 @@ const sendOtp = async (req, res) => {
       channelLabel = 'SMS';
     }
   } catch (err) {
-    store.delete(key);
+    await store.delete(key);
     console.error('registerOtp sendOtp error:', err);
     return res.status(500).json({ message: "Erreur lors de l'envoi du code." });
   }
@@ -193,27 +217,27 @@ const verifyOtp = async (req, res) => {
   }
 
   const key   = normalizeIdentifier(identifier, method);
-  const entry = store.get(key);
+  const entry = await store.get(key);
 
   if (!entry) {
     return res.status(400).json({ message: 'Code OTP invalide ou expiré.' });
   }
-  if (Date.now() > entry.expiresAt) {
-    store.delete(key);
+  if (Date.now() > new Date(entry.expiresAt).getTime()) {
+    await store.delete(key);
     return res.status(400).json({ message: 'Code OTP expiré. Demandez-en un nouveau.' });
   }
   if (entry.attempts >= MAX_ATTEMPTS) {
-    store.delete(key);
+    await store.delete(key);
     return res.status(429).json({ message: 'Trop de tentatives. Demandez un nouveau code.' });
   }
-  if (entry.otp !== String(otp).trim()) {
-    entry.attempts += 1;
-    const left = MAX_ATTEMPTS - entry.attempts;
+  if (entry.otpHash !== hashOtp(String(otp).trim())) {
+    await store.bumpAttempts(key);
+    const left = MAX_ATTEMPTS - (entry.attempts + 1);
     return res.status(401).json({ message: `Code incorrect. ${left} tentative(s) restante(s).` });
   }
 
   // OTP correct → supprimer du store, émettre verifiedToken
-  store.delete(key);
+  await store.delete(key);
 
   const verifiedToken = jwt.sign(
     { identifier: key, method, purpose: 'register_verified' },

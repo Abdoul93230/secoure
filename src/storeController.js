@@ -491,6 +491,13 @@ const updateSeller = async (req, res) => {
     if (storeType !== undefined) updateData.storeType = storeType;
     if (region !== undefined) updateData.region = region;
     if (city !== undefined) updateData.city = city;
+    // Convention : region = pays, city = région (anciennes versions de l'app envoyaient l'inverse)
+    {
+      const { COUNTRIES } = require('./services/sellerLocationFix');
+      if (COUNTRIES.includes(updateData.city) && updateData.region !== undefined && !COUNTRIES.includes(updateData.region)) {
+        [updateData.region, updateData.city] = [updateData.city, updateData.region];
+      }
+    }
     if (address !== undefined) updateData.address = address;
     if (businessPhone !== undefined) updateData.businessPhone = businessPhone;
     if (whatsapp !== undefined) updateData.whatsapp = whatsapp;
@@ -953,6 +960,8 @@ async function validerDemandeVendeur(req, res) {
       await suspendSellerProducts(demande._id, 'admin_suspension');
     } else {
       // Validation / réactivation du compte
+      // 0. Première validation : l'essai gratuit démarre maintenant (sans effet sinon)
+      await require('./services/sellerTrialStart').startTrialOnFirstApproval(demande._id);
       // 1. Chercher via PricingPlan (statut actif ou trial, non expiré)
       let activePlan = await PricingPlan.findOne({
         storeId: demande._id,

@@ -26,7 +26,9 @@ class SubscriptionCronJobs {
         $or: [
           { isvalid: true },
           { subscriptionStatus: { $in: ['active', 'trial'] } }
-        ]
+        ],
+        // Compte en attente de validation : son essai n'a pas encore démarré, rien à suspendre
+        trialStartsOnApproval: { $ne: true },
       }).select('_id storeName isvalid subscriptionStatus').lean();
 
       let suspendedCount = 0;
@@ -204,6 +206,9 @@ class SubscriptionCronJobs {
    */
   static async suspendAccount(queue) {
     try {
+      // Compte en attente de validation : son essai n'a pas encore démarré
+      const { pendingTrialSellerIds } = require('../services/sellerTrialStart');
+      if ((await pendingTrialSellerIds([queue.storeId?._id || queue.storeId])).size) return;
       // Mettre à jour le statut du vendeur
       await SellerRequest.findByIdAndUpdate(queue.storeId, {
         subscriptionStatus: 'suspended',

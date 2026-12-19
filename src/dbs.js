@@ -141,6 +141,15 @@ mongoose
     setupUniversalCronJobs();
     setupEnhancedCronJobs();
 
+    // Une fois au démarrage (idempotent) : comptes en attente → essai reporté à la validation,
+    // et pays / région remis dans le bon champ pour les fiches créées par l'app vendeur
+    setTimeout(() => {
+      require("./services/sellerTrialStart").backfillPendingTrials()
+        .catch((e) => console.error("[backfill essai]", e?.message));
+      require("./services/sellerLocationFix").fixSwappedSellerLocations()
+        .catch((e) => console.error("[backfill localisation]", e?.message));
+    }, 15000);
+
     console.log("✅ Tâches automatiques démarrées:");
     console.log("   - Confirmation/déblocage: toutes les 30 minutes");
     console.log("   - Nettoyage: tous les jours à 2h");
