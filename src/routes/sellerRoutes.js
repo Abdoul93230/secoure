@@ -39,11 +39,40 @@ router.get('/seller/onboarding/:id', ownStore((req) => req.params.id), async (re
     const { SellerRequest } = require('../Models');
     const seller = await SellerRequest.findById(req.params.id).lean();
     if (!seller) return res.status(404).json({ success: false, message: 'Boutique introuvable.' });
-    res.json({ success: true, data: await require('../services/sellerOnboarding').getChecklist(seller) });
+    res.json({ success: true, data: await require('../services/onboardingSteps').stateOf(seller._id) });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
 });
+// Mini-formulaires de la liste : identité, activité, localisation, pièce d'identité, logo
+const sendStep = (res, r) => (r.ok
+  ? res.json({ success: true, data: r.data })
+  : res.status(r.status || 400).json({ success: false, message: r.message, field: r.field }));
+
+router.post('/seller/onboarding/:id/step/:step', ownStore((req) => req.params.id), express.json(), async (req, res) => {
+  try {
+    sendStep(res, await require('../services/onboardingSteps').saveStep(req.params.id, req.params.step, req.body));
+  } catch (e) {
+    console.error('étape onboarding:', e);
+    res.status(500).json({ success: false, message: 'Enregistrement impossible. Réessayez.' });
+  }
+});
+
+const onboardingUpload = (req, res, next) => middelware.uploadsecond.single('file')(req, res, (err) => {
+  if (err) return res.status(400).json({ success: false, message: err.message || 'Fichier refusé.' });
+  next();
+});
+for (const kind of ['document', 'logo']) {
+  router.post(`/seller/onboarding/:id/${kind}`, ownStore((req) => req.params.id), onboardingUpload, async (req, res) => {
+    try {
+      sendStep(res, await require('../services/onboardingSteps').saveFile(req.params.id, kind, req.file));
+    } catch (e) {
+      console.error(`fichier onboarding (${kind}):`, e);
+      res.status(500).json({ success: false, message: 'Envoi impossible. Réessayez.' });
+    }
+  });
+}
+
 router.post('/seller/onboarding/:id/submit', ownStore((req) => req.params.id), async (req, res) => {
   try {
     const r = await require('../services/sellerOnboarding').submitForReview(req.params.id);
@@ -51,7 +80,7 @@ router.post('/seller/onboarding/:id/submit', ownStore((req) => req.params.id), a
     res.json({
       success: true,
       message: r.already ? 'Votre boutique est déjà en cours de validation.' : 'Boutique envoyée ! Notre équipe la vérifie (24 à 48 h ouvrées en général).',
-      data: r.checklist,
+      data: (await require('../services/onboardingSteps').stateOf(req.params.id)) || r.checklist,
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
