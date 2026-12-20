@@ -478,12 +478,17 @@ const updateSeller = async (req, res) => {
     const updateData = {};
 
     // Ajouter uniquement les champs qui sont présents dans la requête
-    if (email !== undefined) updateData.email = email;
+    // E-mail / téléphone vides : effacés (null), sauf si c'est le seul identifiant de connexion
+    // (un compte créé avec son seul téléphone, ou son seul e-mail, doit pouvoir enregistrer son profil)
+    const blank = (v) => v !== undefined && String(v ?? '').trim() === '';
+    if (blank(email)) { if (existingSeller.phone && !blank(phone)) updateData.email = null; }
+    else if (email !== undefined) updateData.email = String(email).trim().toLowerCase();
     if (emailp !== undefined)
       updateData.emailp = emailp?.length !== 0 ? emailp : null;
     if (name !== undefined) updateData.name = name;
     if (userName2 !== undefined) updateData.userName2 = userName2;
-    if (phone !== undefined) updateData.phone = phone;
+    if (blank(phone)) { if (existingSeller.email && !blank(email)) updateData.phone = null; }
+    else if (phone !== undefined) updateData.phone = phone;
     if (storeName !== undefined) updateData.storeName = storeName;
     if (storeDescription !== undefined)
       updateData.storeDescription = storeDescription;
