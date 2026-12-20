@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const sellerController = require('../storeController');
-const {createSellerWithSubscription, loginWithSubscriptionCheck} = require('../controllers/enhancedSellerController');
+const {createSellerWithSubscription, createSellerQuick, loginWithSubscriptionCheck} = require('../controllers/enhancedSellerController');
 const middelware = require('../auth/middelware');
 const { sellerOrAdmin } = require('../auth/ownership');
 
@@ -27,6 +27,36 @@ router.post('/createSeller',
   ]),
 createSellerWithSubscription
 );
+
+// Inscription simplifiée : identifiant vérifié + nom de boutique + mot de passe, le reste dans l'app
+const quickSignupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: "Trop de créations de compte. Réessayez dans une heure." } });
+router.post('/createSellerQuick', quickSignupLimiter, createSellerQuick);
+
+// Liste « Pour mettre votre boutique en ligne » et envoi pour validation
+router.get('/seller/onboarding/:id', ownStore((req) => req.params.id), async (req, res) => {
+  try {
+    const { SellerRequest } = require('../Models');
+    const seller = await SellerRequest.findById(req.params.id).lean();
+    if (!seller) return res.status(404).json({ success: false, message: 'Boutique introuvable.' });
+    res.json({ success: true, data: await require('../services/sellerOnboarding').getChecklist(seller) });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+router.post('/seller/onboarding/:id/submit', ownStore((req) => req.params.id), async (req, res) => {
+  try {
+    const r = await require('../services/sellerOnboarding').submitForReview(req.params.id);
+    if (!r.ok) return res.status(r.code === 'NOT_FOUND' ? 404 : 400).json({ success: false, ...r });
+    res.json({
+      success: true,
+      message: r.already ? 'Votre boutique est déjà en cours de validation.' : 'Boutique envoyée ! Notre équipe la vérifie (24 à 48 h ouvrées en général).',
+      data: r.checklist,
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
 
 router.get('/getSeller/:Id', sellerController.getSeller);
 router.get('/getSellerClients/:Id', sellerController.getSellerClients);

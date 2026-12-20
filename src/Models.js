@@ -1246,6 +1246,15 @@ codepromo.statics.updateIsValideAsync = async function () {
 
 const PromoCode = mongoose.model("CodePromo", codepromo);
 
+// Inscription simplifiée : ces informations sont complétées après la création du compte,
+// elles ne sont exigées qu'une fois la boutique envoyée pour validation
+function requiredOnceSubmitted() {
+  // Mise à jour par requête (findByIdAndUpdate…) : `this` est la requête, pas la fiche ;
+  // on ne bloque pas ici (un compte en préparation enregistre un profil partiel)
+  if (this && typeof this.getUpdate === "function") return false;
+  return this.onboardingStatus !== "preparing";
+}
+
 const sellerRequestSchema = new mongoose.Schema(
   {
     // Informations de base
@@ -1284,12 +1293,12 @@ const sellerRequestSchema = new mongoose.Schema(
     },
     name: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
       minLength: [3, "Le nom doit contenir au moins 3 caractères"],
     },
     userName2: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
       minLength: [2, "Le prénom doit contenir au moins 2 caractères"],
     },
     password: {
@@ -1318,11 +1327,11 @@ const sellerRequestSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
     },
     storeType: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
       enum: ["physique", "enligne", "hybride"],
     },
     businessProfile: {
@@ -1335,11 +1344,11 @@ const sellerRequestSchema = new mongoose.Schema(
     // Localisation
     region: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
     },
     city: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
     },
     address: {
       type: String,
@@ -1357,7 +1366,7 @@ const sellerRequestSchema = new mongoose.Schema(
     // Documents et média
     ownerIdentity: {
       type: String,
-      required: true,
+      required: requiredOnceSubmitted,
     },
     logo: String,
 
@@ -1434,6 +1443,9 @@ const sellerRequestSchema = new mongoose.Schema(
     // Essai gratuit : démarre à la première validation par l'équipe, pas à l'inscription
     trialStartsOnApproval: { type: Boolean },
     trialStartedAt: { type: Date },
+    // Inscription simplifiée : « preparing » (complète sa boutique) → « submitted » (envoyée pour validation)
+    onboardingStatus: { type: String, enum: ["preparing", "submitted"] },
+    onboardingSubmittedAt: { type: Date },
   },
   { strict: false }
 );

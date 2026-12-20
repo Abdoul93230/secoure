@@ -52,10 +52,12 @@ const requireAdmin = (req, res, next) => {
 // Nombre de demandes de boutique en attente de validation (badge du menu admin)
 router.get('/pending-count', requireAdmin, async (req, res) => {
   try {
+    // Boutiques envoyées pour validation (pas celles encore en préparation)
     const count = await SellerRequest.countDocuments({
       isvalid: false,
       trialStartsOnApproval: true,
-      'accountReview.status': { $ne: 'rejected' },
+      onboardingStatus: { $ne: 'preparing' },
+      'accountReview.status': { $nin: ['rejected', 'changes_requested'] },
     });
     res.json({ status: 'success', count });
   } catch (error) {
@@ -187,24 +189,22 @@ router.post('/reject-seller/:sellerId', requireAdmin, async (req, res) => {
   try {
     const reason = String(req.body?.reason || '').trim().slice(0, 500);
     if (reason.length < 5) {
-      return res.status(400).json({ status: 'error', message: 'Indiquez la raison du refus (au moins 5 caractères).' });
+      return res.status(400).json({ status: 'error', message: 'Indiquez les corrections à faire (au moins 5 caractères).' });
     }
     const seller = await SellerRequest.findById(req.params.sellerId, { isvalid: 1, firstValidatedAt: 1 }).lean();
     if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur non trouvé' });
     if (seller.isvalid || seller.firstValidatedAt) {
       return res.status(409).json({ status: 'error', message: 'Cette boutique a déjà été validée : utilisez « Suspendre » à la place.' });
     }
-    await SellerRequest.collection.updateOne({ _id: seller._id }, {
-      $set: {
-        isvalid: false,
-        suspensionReason: `Demande refusée : ${reason}`,
-        suspensionDate: new Date(),
-        accountReview: { status: 'rejected', reason, at: new Date(), by: String(req.user?.id || req.user?._id || 'admin') },
-      },
-    });
-    await suspendSellerProducts(seller._id, 'admin_suspension').catch(() => {});
-    await require('../services/sellerAccountNotify').notifySellerAccount(seller._id, 'rejected', { reason });
-    res.json({ status: 'success', message: 'Demande refusée. Le vendeur a été prévenu avec la raison.' });
+    // Inscription simplifiée : le vendeur repasse en préparation avec le motif et garde l'accès à l'app
+    // pour corriger puis renvoyer. (Pour écarter définitivement un compte : « Suspendre ».)
+    await require('../services/sellerOnboarding').requestChanges(seller._id, reason, String(req.user?.id || req.user?._id || 'admin'));
+    await SellerRequest.collection.updateOne(
+      { _id: seller._id, suspensionReason: { $regex: /^Demande refusée/ } },
+      { $set: { suspensionReason: null, suspensionDate: null } }
+    );
+    await require('../services/sellerAccountNotify').notifySellerAccount(seller._id, 'changes_requested', { reason });
+    res.json({ status: 'success', message: 'Corrections demandées. Le vendeur a été prévenu et peut corriger puis renvoyer sa boutique.' });
   } catch (error) {
     console.error('Erreur refus vendeur:', error);
     res.status(500).json({ status: 'error', message: 'Erreur lors du refus' });
@@ -232,6 +232,8 @@ router.post('/validate-seller/:sellerId', requireAdmin, async (req, res) => {
     }
 
     // Première validation : l'essai gratuit démarre maintenant (même si l'attente a dépassé sa durée)
+    const onboarding = require('../services/sellerOnboarding');
+    const firstApproval = await onboarding.isFirstApproval(sellerId);
     await startTrialOnFirstApproval(sellerId);
 
     const activePlan = await findValidActivePlan(sellerId);
@@ -241,6 +243,9 @@ router.post('/validate-seller/:sellerId', requireAdmin, async (req, res) => {
         message: 'Activation impossible: aucun abonnement actif valide pour ce vendeur'
       });
     }
+    // Les produits préparés passent en ligne avec la boutique (avant l'activation : le message
+    // de bienvenue annonce alors les produits visibles)
+    if (firstApproval && req.body?.publishProducts !== false) await onboarding.publishPreparedProducts(sellerId);
 
     // Valider le compte
     await SellerRequest.findByIdAndUpdate(sellerId, {

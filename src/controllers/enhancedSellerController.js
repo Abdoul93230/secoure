@@ -422,6 +422,10 @@ const createSellerWithSubscription = async (req, res) => {
       accountCreatedAt: new Date(),
       // L'essai gratuit démarre à la validation par l'équipe, pas maintenant
       trialStartsOnApproval: true,
+      // Formulaire complet : dossier directement envoyé pour validation
+      onboardingStatus: 'submitted',
+      onboardingSubmittedAt: new Date(),
+      signupFlow: 'full',
     });
 
     const savedSeller = await newSeller.save();
@@ -573,6 +577,131 @@ const createSellerWithSubscription = async (req, res) => {
   }
 };
 
+// ─── Inscription simplifiée ─────────────────────────────────────────────────
+// Réponse de connexion d'un compte en préparation : il entre dans l'app pour compléter sa boutique.
+const preparationLoginPayload = async (user, completeStatus = null, message = "Connexion réussie !") => {
+  const onboarding = require('../services/sellerOnboarding');
+  const checklist = await onboarding.getChecklist(user);
+  const token = jwt.sign(
+    { userId: user._id, role: "seller", accountStatus: "preparing", accountValid: false },
+    privateKeSeller,
+    { expiresIn: "20d" }
+  );
+  return {
+    message,
+    token,
+    accountStatus: 'preparing',
+    onboarding: checklist,
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      storeName: user.storeName,
+      isvalid: false,
+      subscriptionStatus: 'preparing',
+      onboardingStatus: checklist.status,
+      onboardingCompleted: false,
+      token,
+    },
+    subscription: {
+      current: completeStatus?.activeSubscription || null,
+      statusInfo: { status: 'preparing', blocked: false },
+      daysRemaining: 0,
+    },
+    accessibility: {
+      canAddProducts: true,
+      canManageStore: true,
+      canReceiveOrders: false,
+      canAccessReports: true,
+      restrictedFeatures: ['order_processing'],
+    },
+  };
+};
+
+/**
+ * POST /createSellerQuick — ouvrir sa boutique en 1 minute.
+ * Corps : { verifiedToken (téléphone OU e-mail vérifié), storeName, password, country?, planType? }
+ * Le reste (nom, activité, localisation, pièce d'identité, produits) se complète ensuite dans l'app.
+ */
+const createSellerQuick = async (req, res) => {
+  try {
+    const onboarding = require('../services/sellerOnboarding');
+    const { verifiedToken, password, country, planType } = req.body || {};
+    const storeName = String(req.body?.storeName || '').trim().replace(/\s+/g, ' ');
+
+    const verified = verifiedToken && validateVerifiedToken(verifiedToken);
+    if (!verified) {
+      return res.status(401).json({
+        status: "error", code: verifiedToken ? "INVALID_VERIFIED_TOKEN" : "MISSING_VERIFIED_TOKEN",
+        message: "Vérifiez d'abord votre numéro ou votre e-mail (le code a peut-être expiré).",
+      });
+    }
+    const email = verified.method === 'email' ? verified.identifier : null;
+    const phone = verified.method === 'email' ? null : verified.identifier;
+
+    const errors = [];
+    if (storeName.length < 2 || storeName.length > 60) errors.push({ field: "storeName", message: "Le nom de la boutique doit faire entre 2 et 60 caractères." });
+    if (!password || String(password).length < 8) errors.push({ field: "password", message: "Le mot de passe doit contenir au moins 8 caractères." });
+    if (errors.length) return res.status(400).json({ status: "error", code: "MISSING_FIELDS", errors, error: errors[0] });
+
+    // Unicité (nom de boutique insensible à la casse)
+    const escaped = storeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const or = [{ storeName: new RegExp(`^${escaped}$`, 'i') }];
+    if (email) or.push({ email });
+    if (phone) or.push({ phone });
+    const existing = await SellerRequest.findOne({ $or: or }).select('email phone storeName').lean();
+    if (existing) {
+      const field = email && existing.email === email ? "email" : phone && existing.phone === phone ? "phone" : "storeName";
+      const message = field === "email" ? "Cette adresse e-mail a déjà un compte vendeur. Connectez-vous."
+        : field === "phone" ? "Ce numéro a déjà un compte vendeur. Connectez-vous."
+        : "Ce nom de boutique est déjà pris. Essayez une variante.";
+      return res.status(409).json({ status: "error", code: "DUPLICATE_ENTRY", error: { field, message }, message });
+    }
+
+    // Pays : indicatif du téléphone, sinon choix éventuel (inscription par e-mail)
+    const pays = (phone && onboarding.countryFromPhone(phone))
+      || (Object.values(onboarding.DIAL_TO_COUNTRY).includes(country) ? country : null);
+
+    const seller = await new SellerRequest({
+      ...(email && { email }),
+      ...(phone && { phone }),
+      storeName,
+      password: await bcrypt.hash(String(password), 10),
+      ...(pays && { region: pays }),
+      onboardingStatus: 'preparing',
+      trialStartsOnApproval: true,
+      subscriptionStatus: 'trial',
+      isvalid: false,
+      onboardingCompleted: false,
+      accountCreatedAt: new Date(),
+      signupMethod: verified.method === 'email' ? 'email' : 'phone',
+      signupFlow: 'quick',
+    }).save();
+
+    try {
+      const plan = ['Starter', 'Pro', 'Business'].includes(planType) ? planType : 'Starter';
+      const sub = await createInitialSubscription(seller._id, plan);
+      await SellerRequest.collection.updateOne({ _id: seller._id }, { $set: { subscriptionId: sub.subscription._id } });
+    } catch (subscriptionError) {
+      await SellerRequest.findByIdAndDelete(seller._id);
+      console.error("createSellerQuick abonnement:", subscriptionError);
+      return res.status(500).json({ status: "error", code: "SUBSCRIPTION_ERROR", message: "Erreur lors de la création du compte. Réessayez." });
+    }
+
+    const fresh = await SellerRequest.findById(seller._id);
+    const payload = await preparationLoginPayload(fresh, null, "🎉 Votre boutique est créée ! Complétez-la pour la mettre en ligne.");
+    return res.status(201).json({ status: "success", ...payload });
+  } catch (error) {
+    console.error("createSellerQuick:", error);
+    if (error.code === 11000) {
+      const field = Object.keys(error.keyPattern || {})[0] || "storeName";
+      return res.status(409).json({ status: "error", code: "DUPLICATE_KEY", error: { field, message: "Ce compte existe déjà." }, message: "Ce compte existe déjà." });
+    }
+    return res.status(500).json({ status: "error", code: "SERVER_ERROR", message: "Erreur lors de la création du compte." });
+  }
+};
+
 const loginWithSubscriptionCheck = async (req, res) => {
   try {
     const { email, phoneNumber, identifier, phone, password } = req.body;
@@ -657,21 +786,12 @@ const loginWithSubscriptionCheck = async (req, res) => {
         });
       }
 
-      // ── Compte jamais validé (essai pas encore démarré) : toujours « en attente » ──
-      // Même si une ancienne tâche automatique l'avait marqué suspendu pendant l'attente.
-      if (user.trialStartsOnApproval) {
-        return res.status(403).json({
-          message: "Votre compte est en attente de validation administrative.",
-          accountStatus: 'pending_validation',
-          suspensionReason: null,
-          nextSteps: [
-            "Votre dossier est en cours de vérification par nos équipes",
-            "Vous serez prévenu par notification, SMS ou e-mail dès la validation",
-            "Votre essai gratuit démarrera le jour de la validation",
-            "Délai moyen de validation : 24 à 48 h ouvrées",
-          ],
-          completeStatus,
-        });
+      // ── Compte jamais validé (essai pas encore démarré) : mode préparation ──
+      // Il entre dans l'app pour compléter sa boutique et préparer ses produits (invisibles
+      // des clients), puis l'envoie pour validation. Même si une ancienne tâche automatique
+      // l'avait marqué suspendu pendant l'attente.
+      if (require('../services/sellerOnboarding').isPreparationAccount(user)) {
+        return res.json(await preparationLoginPayload(user, completeStatus));
       }
 
       // ── Suspension pour défaut d'abonnement, OU compte sans aucun abonnement ──
@@ -1031,6 +1151,8 @@ const checkPlanLimits = async (sellerId, action, currentCount = 0) => {
 
 module.exports = {
   createSellerWithSubscription,
+  createSellerQuick,
+  preparationLoginPayload,
   loginWithSubscriptionCheck,
   getSellerWithSubscription,
   checkPlanLimits,

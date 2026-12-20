@@ -961,6 +961,8 @@ async function validerDemandeVendeur(req, res) {
     } else {
       // Validation / réactivation du compte
       // 0. Première validation : l'essai gratuit démarre maintenant (sans effet sinon)
+      const onboarding = require('./services/sellerOnboarding');
+      const firstApproval = await onboarding.isFirstApproval(demande._id);
       await require('./services/sellerTrialStart').startTrialOnFirstApproval(demande._id);
       // 1. Chercher via PricingPlan (statut actif ou trial, non expiré)
       let activePlan = await PricingPlan.findOne({
@@ -985,6 +987,9 @@ async function validerDemandeVendeur(req, res) {
           message: "Activation impossible: aucun abonnement actif valide n'est lié à ce vendeur."
         });
       }
+
+      // Les produits préparés passent en ligne avec la boutique
+      if (firstApproval && req.body?.publishProducts !== false) await onboarding.publishPreparedProducts(demande._id);
 
       demande.isvalid = true;
       demande.subscriptionStatus = activePlan.status;
@@ -1297,6 +1302,12 @@ const verifyToken = async (req, res) => {
 
   if (!user) {
     return res.status(404).json({ message: 'Vendeur non trouvé' });
+  }
+
+  // Compte en préparation (inscription simplifiée) : accès à l'app pour compléter la boutique
+  const onboarding = require('./services/sellerOnboarding');
+  if (onboarding.isPreparationAccount(user)) {
+    return res.json({ message: 'reusit!', isvalid: false, subscriptionStatus: 'preparing', accountStatus: 'preparing', onboardingStatus: onboarding.onboardingStatusOf(user) });
   }
 
   // Bloc admin explicite (suspensionReason renseigné par un admin)

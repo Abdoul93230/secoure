@@ -382,6 +382,13 @@ staff.put("/products/:id/moderation", requireStaff("products"), asyncH(async (re
   const { published, comments } = req.body || {};
   if (!["Published", "UnPublished", "Attente", "Refuser"].includes(published)) return res.status(400).json({ success: false, message: "Statut invalide." });
   if (published === "Refuser" && !String(comments || "").trim()) return res.status(400).json({ success: false, message: "Indiquez au vendeur la raison du refus." });
+  if (published === "Published") {
+    const { SellerRequest } = require("../Models");
+    const shop = await SellerRequest.findById(p.Clefournisseur).select("isvalid trialStartsOnApproval").lean();
+    if (shop && !shop.isvalid && shop.trialStartsOnApproval) {
+      return res.status(409).json({ success: false, message: "Cette boutique n'est pas encore validée : ses produits seront publiés en même temps que sa validation." });
+    }
+  }
   const updated = await Produit.findByIdAndUpdate(req.params.id, {
     isPublished: published,
     comments: String(comments || "").trim() || "Aucun commentaire",

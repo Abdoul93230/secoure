@@ -66,6 +66,12 @@ function messages(event, { storeName, reason, productCount = 0, published = 0 })
             body: `« ${shop} » est suspendue${why ? `. Raison : ${why}` : ""}. Vos produits ne sont plus visibles. Contactez le support (${SUPPORT_PHONE} · ${SUPPORT_EMAIL}) pour en savoir plus ou la réactiver.`,
             sms: `Ihambaobab : votre boutique ${shop} est suspendue.${why ? ` Raison : ${clean(why, 80)}.` : ""} Contact : ${SUPPORT_PHONE}`,
           };
+    case "changes_requested":
+      return {
+        title: "Quelques corrections avant la mise en ligne",
+        body: `Merci pour votre demande pour « ${shop} » ! Avant de la mettre en ligne, notre équipe vous demande de corriger ceci${why ? ` : ${why}` : ""}. Ouvrez l'app vendeur, faites les corrections puis renvoyez votre boutique pour validation.`,
+        sms: `Ihambaobab : corrections demandees pour ${clean(shop, 30)}.${why ? ` ${clean(why, 70)}.` : ""} Corrigez dans l'app vendeur puis renvoyez.`,
+      };
     case "rejected":
       return {
         title: "Demande de boutique refusée",
@@ -100,7 +106,7 @@ async function sendEmail(to, title, body) {
 
 /**
  * @param {string} sellerId
- * @param {"approved"|"reactivated"|"suspended"|"rejected"} event
+ * @param {"approved"|"reactivated"|"suspended"|"rejected"|"changes_requested"} event
  * @param {{reason?: string}} [opts]
  */
 async function notifySellerAccount(sellerId, event, { reason } = {}) {

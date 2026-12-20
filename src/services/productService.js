@@ -1,3 +1,4 @@
+const { isPreparationAccount } = require('./sellerOnboarding');
 const { Produit, Commande, SellerRequest, PricingPlan, TypeProduit } = require('../Models');
 
 // Cache mémoire de la liste des vendeurs éligibles (recalculée au plus toutes les 60 s)
@@ -343,12 +344,13 @@ class ProductService {
     if (sellerId) {
       const seller = await SellerRequest.findById(sellerId);
       if (!seller) throw new Error("Vendeur non trouvé");
-      if (!seller.isvalid) throw new Error("Votre compte vendeur n'est plus actif");
+      const prep = isPreparationAccount(seller);
+      if (!seller.isvalid && !prep) throw new Error("Votre compte vendeur n'est plus actif");
 
       const activeSubscription = await PricingPlan.findOne({
         storeId: sellerId,
         status: { $in: ['active', 'trial'] },
-        endDate: { $gte: new Date() },
+        ...(prep ? {} : { endDate: { $gte: new Date() } }),
       }).sort({ createdAt: -1 });
 
       if (!activeSubscription) {
@@ -590,16 +592,18 @@ async checkProductCreationEligibility(sellerId) {
     throw new Error("Vendeur non trouvé");
   }
 
-  // Vérifier si le vendeur est validé
-  if (!seller.isvalid) {
+  // Vérifier si le vendeur est validé (un compte en préparation peut déjà préparer ses produits :
+  // ils restent en attente et passent en ligne avec la validation de la boutique)
+  const prep = isPreparationAccount(seller);
+  if (!seller.isvalid && !prep) {
     throw new Error("Votre compte vendeur n'est pas encore validé");
   }
 
-  // Vérifier si le vendeur a un abonnement actif
+  // Vérifier si le vendeur a un abonnement actif (compte en préparation : son essai, pas encore démarré)
   const activeSubscription = await PricingPlan.findOne({
     storeId: sellerId,
     status: { $in: ['active', 'trial'] },
-    endDate: { $gte: new Date() }
+    ...(prep ? {} : { endDate: { $gte: new Date() } }),
   }).sort({ createdAt: -1 });
 
   if (!activeSubscription) {
@@ -607,7 +611,7 @@ async checkProductCreationEligibility(sellerId) {
   }
 
   // Vérifier si l'abonnement est expiré
-  if (new Date() > new Date(activeSubscription.endDate)) {
+  if (!prep && new Date() > new Date(activeSubscription.endDate)) {
     throw new Error("Votre abonnement a expiré. Veuillez renouveler votre plan");
   }
 
@@ -1348,15 +1352,16 @@ async checkProductCreationEligibility(sellerId) {
         throw new Error("Vendeur non trouvé");
       }
 
-      if (!seller.isvalid) {
+      const prep = isPreparationAccount(seller);
+      if (!seller.isvalid && !prep) {
         throw new Error("Votre compte vendeur n'est plus actif");
       }
 
-      // Vérifier l'abonnement actif
+      // Vérifier l'abonnement actif (compte en préparation : son essai, pas encore démarré)
       const activeSubscription = await PricingPlan.findOne({
         storeId: data.Clefournisseur,
         status: { $in: ['active', 'trial'] },
-        endDate: { $gte: new Date() }
+        ...(prep ? {} : { endDate: { $gte: new Date() } }),
       }).sort({ createdAt: -1 });
 
       if (!activeSubscription) {
@@ -1364,7 +1369,7 @@ async checkProductCreationEligibility(sellerId) {
       }
 
       // Vérifier si l'abonnement est expiré
-      if (new Date() > new Date(activeSubscription.endDate)) {
+      if (!prep && new Date() > new Date(activeSubscription.endDate)) {
         throw new Error("Votre abonnement a expiré. Veuillez renouveler votre plan");
       }
 
