@@ -967,6 +967,9 @@ async function validerDemandeVendeur(req, res) {
       // Validation / réactivation du compte
       // 0. Première validation : l'essai gratuit démarre maintenant (sans effet sinon)
       const onboarding = require('./services/sellerOnboarding');
+      // Pas de première validation tant que le vendeur n'a pas envoyé sa boutique
+      const blocked = await onboarding.approvalBlockReason(demande);
+      if (blocked) return res.status(409).json({ code: 'NOT_SUBMITTED', message: blocked });
       const firstApproval = await onboarding.isFirstApproval(demande._id);
       await require('./services/sellerTrialStart').startTrialOnFirstApproval(demande._id);
       // 1. Chercher via PricingPlan (statut actif ou trial, non expiré)

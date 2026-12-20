@@ -254,6 +254,9 @@ router.post('/validate-seller/:sellerId', requireAdmin, async (req, res) => {
 
     // Première validation : l'essai gratuit démarre maintenant (même si l'attente a dépassé sa durée)
     const onboarding = require('../services/sellerOnboarding');
+    // Pas de première validation tant que le vendeur n'a pas envoyé sa boutique
+    const blocked = await onboarding.approvalBlockReason(seller);
+    if (blocked) return res.status(409).json({ status: 'error', code: 'NOT_SUBMITTED', message: blocked });
     const firstApproval = await onboarding.isFirstApproval(sellerId);
     await startTrialOnFirstApproval(sellerId);
 

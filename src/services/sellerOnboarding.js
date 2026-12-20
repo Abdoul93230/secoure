@@ -147,7 +147,19 @@ async function publishPreparedProducts(sellerId) {
   return r.modifiedCount || 0;
 }
 
+/**
+ * Première validation impossible tant que le vendeur n'a pas envoyé sa boutique
+ * (liste incomplète). Renvoie un message à afficher à l'admin, ou null si la validation est possible.
+ */
+async function approvalBlockReason(seller) {
+  if (!seller || get(seller, "isvalid")) return null;
+  if (!(await isFirstApproval(get(seller, "_id")))) return null; // réactivation : pas concernée
+  if (onboardingStatusOf(seller) !== "preparing") return null;
+  return "Le vendeur n'a pas encore envoyé sa boutique pour validation : sa liste « Pour mettre en ligne » n'est pas terminée. Vous pourrez la valider dès qu'il l'aura envoyée.";
+}
+
 module.exports = {
+  approvalBlockReason,
   isFirstApproval,
   publishPreparedProducts,
   DIAL_TO_COUNTRY,
