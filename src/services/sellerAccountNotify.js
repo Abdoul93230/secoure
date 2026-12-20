@@ -31,20 +31,20 @@ function messages(event, { storeName, reason, productCount = 0, published = 0 })
         const one = published === 1;
         return {
           title: "Votre boutique est validée 🎉",
-          body: `${welcome} : ${one ? "votre produit est visible" : `vos ${published} produits sont visibles`} par les clients et ${one ? "peut" : "peuvent"} être commandé${one ? "" : "s"}.`,
+          body: `${welcome} : ${one ? "votre produit est visible" : `vos ${published} produits sont visibles`} par les clients et ${one ? "peut" : "peuvent"} être commandé${one ? "" : "s"}. Votre badge « Vendeur officiel » est prêt : partagez-le sur WhatsApp et Facebook depuis « Mon badge ».`,
           sms: `${sms0} Vos produits sont visibles et peuvent etre commandes.`,
         };
       }
       if (productCount > 0) {
         return {
           title: "Votre boutique est validée 🎉",
-          body: `${welcome}. ${productCount === 1 ? "Votre produit sera visible" : "Vos produits seront visibles"} par les clients dès ${productCount === 1 ? "sa" : "leur"} validation par notre équipe.`,
+          body: `${welcome}. ${productCount === 1 ? "Votre produit sera visible" : "Vos produits seront visibles"} par les clients dès ${productCount === 1 ? "sa" : "leur"} validation par notre équipe. Votre badge « Vendeur officiel » est prêt : partagez-le sur WhatsApp et Facebook depuis « Mon badge ».`,
           sms: `${sms0} Vos produits seront visibles des leur validation.`,
         };
       }
       return {
         title: "Votre boutique est validée 🎉",
-        body: `${welcome}. Ajoutez vos premiers produits depuis l'app vendeur : dès leur publication, les clients pourront les voir et les commander.`,
+        body: `${welcome}. Ajoutez vos premiers produits depuis l'app vendeur : dès leur publication, les clients pourront les voir et les commander. Votre badge « Vendeur officiel » est prêt : partagez-le sur WhatsApp et Facebook depuis « Mon badge ».`,
         sms: `${sms0} Ajoutez vos premiers produits dans l'app vendeur pour commencer a vendre.`,
       };
     }

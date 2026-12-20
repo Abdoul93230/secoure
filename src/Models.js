@@ -1446,6 +1446,11 @@ const sellerRequestSchema = new mongoose.Schema(
     // Inscription simplifiée : « preparing » (complète sa boutique) → « submitted » (envoyée pour validation)
     onboardingStatus: { type: String, enum: ["preparing", "submitted"] },
     onboardingSubmittedAt: { type: Date },
+    // Parrainage entre vendeurs : code imprimé sur le badge, et parrain de la boutique
+    sellerRefCode: { type: String },
+    referredBySeller: { type: mongoose.Schema.Types.ObjectId, ref: "SellerRequest" },
+    referredByCode: { type: String },
+    referredAt: { type: Date },
   },
   { strict: false }
 );
@@ -1457,6 +1462,12 @@ sellerRequestSchema.index(
   { email: 1 },
   { unique: true, name: "email_unique_si_renseigne", partialFilterExpression: { email: { $gt: "" } } }
 );
+
+sellerRequestSchema.index(
+  { sellerRefCode: 1 },
+  { unique: true, name: "seller_ref_code_unique", partialFilterExpression: { sellerRefCode: { $gt: "" } } }
+);
+sellerRequestSchema.index({ referredBySeller: 1 }, { sparse: true });
 
 // Notifie le vendeur à chaque activation / suspension / réactivation de son compte
 require("./services/sellerAccountHooks")(sellerRequestSchema);

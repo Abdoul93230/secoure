@@ -127,4 +127,86 @@ router.post('/seller-push-token', middelware.authSeller, sellerController.saveSe
 router.get('/seller-notifications/:sellerId',  middelware.authSeller, sellerController.getSellerNotifications);
 router.put('/seller-notifications/:sellerId/read', middelware.authSeller, sellerController.markSellerNotificationsRead);
 
+// ─── Badge « Vendeur officiel » et parrainage entre vendeurs ────────────────
+const badgeLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false });
+
+async function badgeInfo(sellerId) {
+  const { SellerRequest } = require('../Models');
+  const referral = require('../services/sellerReferral');
+  const seller = await SellerRequest.findById(sellerId).select('storeName isvalid sellerRefCode').lean();
+  if (!seller) return null;
+  const code = await referral.ensureRefCode(seller);
+  const shareUrl = referral.storeUrl(seller.storeName, code);
+  const isLive = !!seller.isvalid;
+  return {
+    isLive,
+    code,
+    shareUrl,
+    playStoreUrl: referral.playStoreUrl(code),
+    shareText: `Ma boutique « ${seller.storeName} » est sur Ihambaobab ! Visitez-la ici : ${shareUrl}\n\nVous êtes commerçant ? Ouvrez la vôtre en 1 minute avec mon code vendeur ${code}.`,
+    images: isLive ? {
+      square: `/badge/seller/${seller._id}/square.png`,
+      story: `/badge/seller/${seller._id}/story.png`,
+    } : null,
+    referrals: await referral.referralStats(seller._id),
+  };
+}
+
+// Image du badge (publique : uniquement pour une boutique en ligne). ?dl=1 = téléchargement
+router.get('/badge/seller/:id/:format.png', badgeLimiter, async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).end();
+    const format = req.params.format === 'story' ? 'story' : 'square';
+    const { SellerRequest } = require('../Models');
+    const referral = require('../services/sellerReferral');
+    const seller = await SellerRequest.findById(req.params.id)
+      .select('storeName logo isvalid createdAt trialStartedAt sellerRefCode').lean();
+    if (!seller || !seller.isvalid) return res.status(404).json({ success: false, message: 'Badge disponible quand la boutique est en ligne.' });
+    const code = await referral.ensureRefCode(seller);
+    const png = await require('../services/sellerBadge').renderBadge(seller, format, code, referral.storeUrl(seller.storeName, code));
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'public, max-age=3600');
+    if (req.query.dl) {
+      const safe = String(seller.storeName || 'boutique').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/-+/g, '-').slice(0, 40);
+      res.set('Content-Disposition', `attachment; filename="badge-ihambaobab-${safe}-${format}.png"`);
+      try {
+        const { AppEvent } = require('../models/AppEvent');
+        const src = ['app', 'web', 'admin'].includes(req.query.src) ? req.query.src : null;
+        AppEvent.create({ name: 'badge_download', visitorKey: String(seller._id), userId: String(seller._id), platform: src === 'app' ? 'android' : 'web', source: src, day: referral.niameyDay() }).catch(() => {});
+      } catch { /* mesure facultative */ }
+    }
+    res.send(png);
+  } catch (e) {
+    console.error('badge vendeur:', e);
+    res.status(500).json({ success: false, message: 'Badge indisponible pour le moment.' });
+  }
+});
+
+// Infos du badge pour l'espace vendeur (code, lien, compteur de parrainage)
+router.get('/seller/badge/:id', ownStore((req) => req.params.id), async (req, res) => {
+  try {
+    const data = await badgeInfo(req.params.id);
+    if (!data) return res.status(404).json({ success: false, message: 'Boutique introuvable.' });
+    res.json({ success: true, data });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+// Mesure d'un partage (WhatsApp, Facebook…)
+router.post('/seller/badge/:id/share', ownStore((req) => req.params.id), express.json(), async (req, res) => {
+  try {
+    const { AppEvent } = require('../models/AppEvent');
+    const channel = String(req.body?.channel || '').replace(/[^\w-]/g, '').slice(0, 20) || null;
+    const platform = ['android', 'ios', 'web'].includes(req.body?.platform) ? req.body.platform : 'web';
+    await AppEvent.create({ name: 'badge_share', visitorKey: String(req.params.id), userId: String(req.params.id), platform, source: channel, day: require('../services/sellerReferral').niameyDay() });
+    res.json({ success: true });
+  } catch {
+    res.json({ success: false });
+  }
+});
+
+
 module.exports = router;
+module.exports.badgeInfo = badgeInfo;

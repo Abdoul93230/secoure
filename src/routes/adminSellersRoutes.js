@@ -50,6 +50,27 @@ const requireAdmin = (req, res, next) => {
  * Lister les vendeurs en attente de validation
  */
 // Nombre de demandes de boutique en attente de validation (badge du menu admin)
+// Badge vendeur + parrainage (fiche vendeur dans l'admin)
+router.get('/seller-badge/:id', requireAdmin, async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Boutique introuvable.' });
+    const { badgeInfo } = require('./sellerRoutes');
+    const referral = require('../services/sellerReferral');
+    const data = await badgeInfo(req.params.id);
+    if (!data) return res.status(404).json({ success: false, message: 'Boutique introuvable.' });
+    const me = await SellerRequest.findById(req.params.id).select('referredBySeller referredByCode referredAt').lean();
+    let referredBy = null;
+    if (me?.referredBySeller) {
+      const p = await SellerRequest.findById(me.referredBySeller).select('storeName').lean();
+      referredBy = { id: me.referredBySeller, storeName: p?.storeName || null, code: me.referredByCode, at: me.referredAt };
+    }
+    res.json({ success: true, data: { ...data, referredBy, referred: await referral.listReferred(req.params.id) } });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
 router.get('/pending-count', requireAdmin, async (req, res) => {
   try {
     // Boutiques envoyées pour validation (pas celles encore en préparation)

@@ -444,6 +444,9 @@ const createSellerWithSubscription = async (req, res) => {
       ));
       const trialLabel = `${trialMonths} mois`;
 
+      // Parrainage entre vendeurs (code vu sur un badge)
+      try { await require('../services/sellerReferral').attachReferrer(savedSeller._id, req.body?.sellerRef); } catch (e) { console.warn('parrainage vendeur:', e.message); }
+
       // Prévenir l'équipe qu'une demande attend une validation
       require('../services/adminSignupAlert').notifyAdminsNewSeller(
         { ...savedSeller.toObject(), ownerIdentity: ownerIdentityUrl }
@@ -688,6 +691,9 @@ const createSellerQuick = async (req, res) => {
       console.error("createSellerQuick abonnement:", subscriptionError);
       return res.status(500).json({ status: "error", code: "SUBSCRIPTION_ERROR", message: "Erreur lors de la création du compte. Réessayez." });
     }
+
+    // Parrainage entre vendeurs (code vu sur un badge)
+    try { await require('../services/sellerReferral').attachReferrer(seller._id, req.body?.sellerRef); } catch (e) { console.warn('parrainage vendeur:', e.message); }
 
     const fresh = await SellerRequest.findById(seller._id);
     const payload = await preparationLoginPayload(fresh, null, "🎉 Votre boutique est créée ! Complétez-la pour la mettre en ligne.");

@@ -5,7 +5,9 @@ const mongoose = require("mongoose");
  * paiement lancé, achat. Aucune donnée personnelle : un identifiant de visiteur haché, et le compte
  * client s'il est connecté. Effacé automatiquement après 180 jours.
  */
-const EVENT_NAMES = ["app_open", "product_view", "add_to_cart", "begin_checkout", "payment_start", "purchase", "search", "share", "signup"];
+const EVENT_NAMES = ["app_open", "product_view", "add_to_cart", "begin_checkout", "payment_start", "purchase", "search", "share", "signup",
+  // Badge vendeur et parrainage entre vendeurs
+  "badge_share", "badge_download", "seller_ref_visit", "seller_signup"];
 
 const appEventSchema = new mongoose.Schema({
   name: { type: String, enum: EVENT_NAMES, required: true },
