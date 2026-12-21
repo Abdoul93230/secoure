@@ -49,7 +49,8 @@ async function sendSms(seller) {
     .filter(Boolean);
   if (!phones.length) return;
   const sms = require("./lafricaMobileSmsService");
-  const text = `Ihambaobab : nouvelle demande de boutique « ${seller.storeName || ""} » (${seller.phone || seller.email || ""}). A valider dans l'admin.`.slice(0, 160);
+  // Guillemets droits : « » sortent de l'alphabet SMS standard et feraient facturer 2 à 3 SMS au lieu d'1
+  const text = `Ihambaobab: nouvelle boutique "${seller.storeName || ""}" (${seller.phone || seller.email || ""}) a valider dans l'admin.`.slice(0, 160);
   for (const to of phones) await sms.sendSms({ to, text }).catch((e) => console.error("[signup-alert sms]", e?.message));
 }
 

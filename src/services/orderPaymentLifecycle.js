@@ -67,7 +67,7 @@ async function notifySellersNewOrder(commande, io) {
     if (!bySeller.size) return;
 
     const sellerIds = [...bySeller.keys()];
-    const sellers = await SellerRequest.find({ _id: { $in: sellerIds } }, { expoPushTokens: 1 }).lean();
+    const sellers = await SellerRequest.find({ _id: { $in: sellerIds } }, { expoPushTokens: 1, storeName: 1, name: 1, email: 1, phone: 1 }).lean();
     const tokensOf = new Map(sellers.map((s) => [String(s._id), s.expoPushTokens || []]));
     const heartbeatCache = io ? require("./heartbeatCache") : null;
     const title = "🛍️ Nouvelle commande !";
@@ -99,6 +99,9 @@ async function notifySellersNewOrder(commande, io) {
       }
       await sendExpoPushToSellers([sid], tokensOf.get(sid) || [], { title, body, data });
     }
+
+    // E-mail à l'équipe et aux vendeurs, SMS seulement aux vendeurs sans l'app (en arrière-plan)
+    if (!claimed.isDemo) require("./orderAlerts").onNewOrder(claimed, bySeller, sellers);
   } catch (e) {
     console.error("⚠️ Notification vendeurs (nouvelle commande) :", e.message);
   }

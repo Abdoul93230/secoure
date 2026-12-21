@@ -79,6 +79,13 @@ mongoose
     };
     new cron.CronJob("*/10 * * * *", runExpiry, null, true);
 
+    // Commandes non prises en charge par le vendeur 30 min après l'alerte : e-mail récapitulatif à l'équipe
+    new cron.CronJob("*/10 * * * *", () => {
+      if (mongoose.connection.readyState !== 1) return;
+      require('./services/orderAlerts').alertUnhandledOrders()
+        .catch((err) => console.error("⚠️ Relance commandes non prises en charge :", err.message));
+    }, null, true);
+
     // Relance d'avis 2 jours après la livraison (chaque jour à 10 h, heure de Niamey)
     new cron.CronJob("0 10 * * *", () => {
       if (mongoose.connection.readyState !== 1) return;
