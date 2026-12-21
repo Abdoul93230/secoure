@@ -21,7 +21,8 @@ router.post('/api/guest/verify-otp', verifyLimiter, guest.verifyOtp);
 router.get('/api/guest/orders', orderActor({ allowAdmin: false }), guest.myOrders);
 router.post('/api/guest/claim', orderActor({ allowAdmin: false }), guest.claimAccount);
 
-router.get('/api/track/:reference', trackLimiter, guest.trackOrder);
+// Jeton facultatif : le propriétaire de la commande voit aussi son code de livraison
+router.get('/api/track/:reference', trackLimiter, orderActor({ required: false, allowAdmin: false }), guest.trackOrder);
 router.get('/api/orders/:id/share', orderActor(), guest.shareLink);
 
 module.exports = router;

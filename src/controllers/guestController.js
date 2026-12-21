@@ -225,9 +225,12 @@ const trackOrder = async (req, res) => {
       && crypto.timingSafeEqual(Buffer.from(c.trackingToken), Buffer.from(k));
     if (!ok) return fail(res, 404, "Commande introuvable ou lien expiré.");
     res.set("Cache-Control", "no-store");
-    // Lien de suivi partageable : pas de code de livraison (il ne sert qu'au client lui-même)
+    // Lien de suivi partageable : le code de livraison n'est donné qu'au client lui-même
+    // (même règle que « Mes commandes » : compte connecté, invité vérifié, ou invité qui a passé cette commande)
     const trace = await require("../services/orderTrace").clientTrace(c);
-    delete trace.deliveryCode;
+    const a = req.actor;
+    const isOwner = a && String(c.clefUser) === String(a.userId) && (a.kind === "user" || a.verified || c.isGuestOrder);
+    if (!isOwner) delete trace.deliveryCode;
     return res.json({ success: true, data: { ...safeOrder(c), trace } });
   } catch (e) {
     console.error("[track]", e);
