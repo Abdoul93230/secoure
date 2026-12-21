@@ -310,6 +310,17 @@ app.get('/api/modules/acces', authMiddleware.requireSeller, async (req, res) => 
   }
 });
 
+// GET /api/seller/pro-savings — « avec le Pro, vous auriez économisé X F » (30 derniers jours)
+app.get('/api/seller/pro-savings', authMiddleware.requireSeller, async (req, res) => {
+  try {
+    const data = await require('./src/services/proSavings').proSavingsFor(req.user.id);
+    if (!data) return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
+    return res.json({ status: 'success', data });
+  } catch (err) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // GET /api/sync/heartbeat
 // Retourne le timestamp de dernière modification de chaque entité pour ce vendeur.
 // Ultra-léger : 4 requêtes MongoDB avec index → <30ms
