@@ -26,6 +26,10 @@ const getWallet = async (req, res) => {
         balance: wallet.balance,
         totalEarned: wallet.totalEarned,
         totalSpent: wallet.totalSpent,
+        totalExpired: wallet.totalExpired || 0,
+        // Toujours cohérent : gagnés = solde + utilisés + expirés
+        // (totalEarned, lui, sert au niveau et ne compte pas la conversion 20 F → 5 F)
+        totalGagne: wallet.balance + (wallet.totalSpent || 0) + (wallet.totalExpired || 0),
         balanceFcfa: wallet.balance * rate,
         level: wallet.level,
         checkinStreak: wallet.checkinStreak,

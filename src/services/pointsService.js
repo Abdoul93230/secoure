@@ -74,15 +74,20 @@ const creditPoints = async ({
       }
     }
 
+    // Un remboursement (commande annulée) annule une dépense : ce ne sont
+    // pas des points gagnés, ils ne comptent donc pas pour le niveau.
+    const isRefund = type === "REFUND";
     const wallet = await PointsWallet.findOneAndUpdate(
       { userId: String(userId) },
-      { $inc: { balance: delta, totalEarned: delta } },
+      { $inc: isRefund ? { balance: delta, totalSpent: -delta } : { balance: delta, totalEarned: delta } },
       { new: true, upsert: true, session }
     );
+    const spentNegative = wallet.totalSpent < 0;
+    if (spentNegative) wallet.totalSpent = 0;
 
     const newLevel = await configService.getLevelForPoints(wallet.totalEarned);
     const needsReferralCode = !wallet.referralCode;
-    if (needsReferralCode || wallet.level !== newLevel) {
+    if (spentNegative || needsReferralCode || wallet.level !== newLevel) {
       if (needsReferralCode) {
         const base = wallet.userId.toString().slice(-5).toUpperCase();
         const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
