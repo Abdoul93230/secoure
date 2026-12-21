@@ -55,6 +55,7 @@ mongoose
 
     // Vendeurs : email unique seulement s'il est renseigné (création admin par téléphone seul)
     await require('./utils/fixSellerEmailIndex')(models.SellerRequest);
+    await require('./utils/fixSellerPhoneIndex')(models.SellerRequest);
 
     // Articles : prix promo ≥ prix normal = pas de promo (sinon le site affichait et facturait le prix le plus haut)
     try {

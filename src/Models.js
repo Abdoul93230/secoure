@@ -1309,7 +1309,7 @@ const sellerRequestSchema = new mongoose.Schema(
       type: String,
       required: false,
       default: null,
-      sparse: true,
+      // Unicité : index partiel « phone_unique_si_renseigne » plus bas (null autorisé plusieurs fois)
       validate: {
         validator: (v) => v == null || /^\+[1-9]\d{7,14}$/.test(v),
         message: "Format de numéro de téléphone invalide",
@@ -1463,6 +1463,12 @@ hideSecrets(sellerRequestSchema);
 sellerRequestSchema.index(
   { email: 1 },
   { unique: true, name: "email_unique_si_renseigne", partialFilterExpression: { email: { $gt: "" } } }
+);
+
+// Même règle pour le téléphone : inscription par e-mail possible sans numéro
+sellerRequestSchema.index(
+  { phone: 1 },
+  { unique: true, name: "phone_unique_si_renseigne", partialFilterExpression: { phone: { $gt: "" } } }
 );
 
 sellerRequestSchema.index(
