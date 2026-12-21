@@ -908,10 +908,22 @@ router.get('/subscriptions/export', requireAdmin, async (req, res) => {
 router.get('/:sellerId/modules', async (req, res) => {
   try {
     const seller = await SellerRequest.findById(req.params.sellerId)
-      .select('storeName modules smsQuota subscriptionStatus')
+      .select('storeName modules moduleGrants smsQuota subscriptionStatus subscription subscriptionId')
       .lean();
     if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
-    return res.json({ status: 'success', data: seller });
+    const { accessForSeller } = require('../services/moduleAccess');
+    const access = await accessForSeller(seller);
+    return res.json({
+      status: 'success',
+      data: {
+        ...seller,
+        modules: Object.fromEntries(Object.keys(access.details).map((k) => [k, seller.modules?.[k] !== false])),
+        moduleGrants: seller.moduleGrants || [],
+        planType: access.planType,
+        effective: access.modules,
+        details: access.details,
+      },
+    });
   } catch (err) {
     return res.status(500).json({ status: 'error', message: err.message });
   }
@@ -921,7 +933,7 @@ router.get('/:sellerId/modules', async (req, res) => {
 // Body: { modules: { bilanJournalier: true, carnetCreances: false, ... }, smsQuota: { mensuel: 50 } }
 router.patch('/:sellerId/modules', async (req, res) => {
   try {
-    const { modules, smsQuota } = req.body;
+    const { modules, moduleGrants, smsQuota } = req.body;
     const update = {};
 
     const MODULE_KEYS = ['bilanJournalier', 'alertesStock', 'performanceProduits', 'carnetCreances', 'rapportPeriodique'];
@@ -931,6 +943,10 @@ router.patch('/:sellerId/modules', async (req, res) => {
           update[`modules.${key}`] = Boolean(modules[key]);
         }
       }
+    }
+    // Modules offerts hors plan
+    if (Array.isArray(moduleGrants)) {
+      update.moduleGrants = [...new Set(moduleGrants.filter((k) => MODULE_KEYS.includes(k)))];
     }
 
     if (smsQuota?.mensuel !== undefined) {
@@ -949,7 +965,7 @@ router.patch('/:sellerId/modules', async (req, res) => {
       req.params.sellerId,
       { $set: update },
       { new: true }
-    ).select('storeName modules smsQuota');
+    ).select('storeName modules moduleGrants smsQuota');
 
     if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
 

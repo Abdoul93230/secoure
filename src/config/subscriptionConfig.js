@@ -21,6 +21,8 @@ const SUBSCRIPTION_CONFIG = {
       },
       commission: null,  // N/A — pas d'accès marketplace, aucune vente marketplace possible
       productLimit: 30,
+      // Modules métier inclus (voir MODULE_KEYS plus bas)
+      modules: ["bilanJournalier", "alertesStock"],
       features: {
         pos: true,          // ✅ Caisse POS incluse pour tous les plans
         marketplace: false, // ❌ Produits non visibles sur la marketplace
@@ -62,6 +64,7 @@ const SUBSCRIPTION_CONFIG = {
       },
       commission: 2.5,
       productLimit: -1,  // illimité
+      modules: ["bilanJournalier", "alertesStock", "performanceProduits", "carnetCreances"],
       features: {
         pos: true,          // ✅ Caisse POS incluse — 0% commission sur ventes physiques
         marketplace: true,  // ✅ Produits visibles sur la marketplace
@@ -103,6 +106,7 @@ const SUBSCRIPTION_CONFIG = {
       },
       commission: 2.0,
       productLimit: -1,
+      modules: ["bilanJournalier", "alertesStock", "performanceProduits", "carnetCreances", "rapportPeriodique"],
       features: {
         pos: true,          // ✅ Caisse POS incluse — 0% commission sur ventes physiques
         marketplace: true,  // ✅ Produits visibles sur la marketplace
@@ -166,7 +170,24 @@ const SUBSCRIPTION_CONFIG = {
   PAYMENT_DEADLINE_HOURS: 24,
   RENEWAL_REMINDER_DAYS: [7, 3, 1],
 
+  // Modules métier, dans l'ordre des plans (du moins cher au plus cher)
+  MODULE_KEYS: ["bilanJournalier", "alertesStock", "performanceProduits", "carnetCreances", "rapportPeriodique"],
+  PLAN_ORDER: ["Starter", "Pro", "Business"],
+
   // ─── Utilitaires ──────────────────────────────────────────────
+
+  // Modules inclus dans un plan (plan inconnu → ceux du Starter)
+  getPlanModules(planName) {
+    const plan = SUBSCRIPTION_CONFIG.PLANS[planName] || SUBSCRIPTION_CONFIG.PLANS.Starter;
+    return plan.modules || [];
+  },
+
+  // Plus petit plan qui inclut le module (ex. 'carnetCreances' → 'Pro')
+  minPlanForModule(moduleKey) {
+    return SUBSCRIPTION_CONFIG.PLAN_ORDER.find(
+      (p) => (SUBSCRIPTION_CONFIG.PLANS[p].modules || []).includes(moduleKey)
+    ) || null;
+  },
 
   getPlan(planName) {
     return SUBSCRIPTION_CONFIG.PLANS[planName] || null;

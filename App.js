@@ -290,24 +290,21 @@ app.use('/api/events', require('./src/routes/eventRoutes'));
 // Modules métier (tous protégés par requireSeller)
 const { SellerRequest } = require('./src/Models');
 
-// GET /api/modules/acces — retourne les modules activés + quota SMS du vendeur connecté
-const MODULE_DEFAULTS = {
-  bilanJournalier:     true,
-  alertesStock:        true,
-  performanceProduits: true,
-  carnetCreances:      true,
-  rapportPeriodique:   true,
-};
+// GET /api/modules/acces — modules accessibles (selon le plan + réglages admin) + quota SMS
+// locked : { module: planRequis } pour les modules non inclus (affichés avec « Disponible avec le plan X »)
+const { accessForSeller } = require('./src/services/moduleAccess');
 app.get('/api/modules/acces', authMiddleware.requireSeller, async (req, res) => {
   try {
-    const seller = await SellerRequest.findById(req.user.id).select('modules smsQuota').lean();
-    if (!seller) return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
-    // .lean() ne remplace pas les valeurs par défaut du schéma — on les applique manuellement
-    // pour les anciens documents qui n'ont pas encore le champ `modules`
-    const modules = Object.fromEntries(
-      Object.entries(MODULE_DEFAULTS).map(([k, def]) => [k, seller.modules?.[k] !== undefined ? seller.modules[k] : def])
-    );
-    return res.json({ status: 'success', data: { modules, smsQuota: seller.smsQuota || {} } });
+    const access = await accessForSeller(req.user.id);
+    if (!access) return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
+    const locked = {};
+    for (const [k, d] of Object.entries(access.details)) {
+      if (!access.modules[k] && !d.disabled) locked[k] = d.requiredPlan;
+    }
+    return res.json({
+      status: 'success',
+      data: { modules: access.modules, locked, planType: access.planType, smsQuota: access.seller.smsQuota || {} },
+    });
   } catch (err) {
     return res.status(500).json({ status: 'error', message: err.message });
   }

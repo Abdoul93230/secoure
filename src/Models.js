@@ -1429,6 +1429,8 @@ const sellerRequestSchema = new mongoose.Schema(
       carnetCreances:     { type: Boolean, default: true },
       rapportPeriodique:  { type: Boolean, default: true },
     },
+    // Modules offerts par l'admin en plus de ceux du plan (ex. ['carnetCreances'])
+    moduleGrants: { type: [String], default: undefined },
     // Quota SMS pour le module CarnetCreances
     smsQuota: {
       mensuel:   { type: Number, default: 0 },

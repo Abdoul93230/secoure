@@ -1,16 +1,8 @@
-const { SellerRequest } = require('../Models');
-
-// Valeurs par défaut des modules (tous actifs sur les anciens comptes sans le champ modules)
-const MODULE_DEFAULTS = {
-  bilanJournalier:     true,
-  alertesStock:        true,
-  performanceProduits: true,
-  carnetCreances:      true,
-  rapportPeriodique:   true,
-};
+const { accessForSeller } = require('../services/moduleAccess');
 
 /**
- * Middleware factory : vérifie que le vendeur authentifié a accès au module.
+ * Middleware factory : vérifie que le vendeur authentifié a accès au module
+ * (inclus dans son plan ou offert par l'admin, et pas coupé par l'admin).
  * Usage : router.use(requireModuleAccess('carnetCreances'))
  */
 function requireModuleAccess(moduleKey) {
@@ -21,20 +13,22 @@ function requireModuleAccess(moduleKey) {
         return res.status(401).json({ status: 'error', message: 'Non authentifié' });
       }
 
-      const seller = await SellerRequest.findById(sellerId).select('modules').lean();
-      if (!seller) {
+      const access = await accessForSeller(sellerId);
+      if (!access) {
         return res.status(404).json({ status: 'error', message: 'Vendeur introuvable' });
       }
 
-      // .lean() ne remplace pas les defaults du schéma — un champ absent = utiliser le défaut
-      const hasAccess = seller.modules?.[moduleKey] !== undefined
-        ? seller.modules[moduleKey]
-        : (MODULE_DEFAULTS[moduleKey] ?? false);
-
-      if (!hasAccess) {
+      if (!access.modules[moduleKey]) {
+        const d = access.details[moduleKey] || {};
+        const message = d.disabled
+          ? "Ce module a été désactivé sur votre compte. Contactez l'équipe Ihambaobab."
+          : `Ce module est disponible avec le plan ${d.requiredPlan || 'supérieur'}. Changez de plan pour y accéder.`;
         return res.status(403).json({
           status: 'module_locked',
-          message: `Le module "${moduleKey}" n'est pas activé sur votre compte. Contactez l'administrateur.`,
+          message,
+          module: moduleKey,
+          planType: access.planType,
+          requiredPlan: d.disabled ? null : d.requiredPlan,
         });
       }
 
