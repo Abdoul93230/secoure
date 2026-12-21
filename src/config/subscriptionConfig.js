@@ -11,7 +11,7 @@ const SUBSCRIPTION_CONFIG = {
   PLANS: {
     Starter: {
       name: "Starter",
-      description: "Idéal pour débuter. 1 mois d'essai gratuit, aucun paiement requis.",
+      description: "Idéal pour débuter : boutique visible sur la marketplace. 1 mois d'essai gratuit, aucun paiement requis.",
       agentQuota: 0,
       pricing: {
         monthly: 1000,
@@ -19,13 +19,14 @@ const SUBSCRIPTION_CONFIG = {
         trialMonths: 1,
         annualDiscount: 0.10,
       },
-      commission: null,  // N/A — pas d'accès marketplace, aucune vente marketplace possible
+      commission: 5,     // Visible sur la marketplace, commission plus élevée que Pro/Business
       productLimit: 30,
       // Modules métier inclus (voir MODULE_KEYS plus bas)
       modules: ["bilanJournalier", "alertesStock"],
       features: {
+        banners: false,     // Bannières publicitaires : Pro et Business
         pos: true,          // ✅ Caisse POS incluse pour tous les plans
-        marketplace: false, // ❌ Produits non visibles sur la marketplace
+        marketplace: true,  // ✅ Visible sur la marketplace (classement standard, après Pro/Business)
         productManagement: {
           maxProducts: 30,
           maxVariants: 3,
@@ -66,6 +67,7 @@ const SUBSCRIPTION_CONFIG = {
       productLimit: -1,  // illimité
       modules: ["bilanJournalier", "alertesStock", "performanceProduits", "carnetCreances"],
       features: {
+        banners: true,
         pos: true,          // ✅ Caisse POS incluse — 0% commission sur ventes physiques
         marketplace: true,  // ✅ Produits visibles sur la marketplace
         productManagement: {
@@ -108,6 +110,7 @@ const SUBSCRIPTION_CONFIG = {
       productLimit: -1,
       modules: ["bilanJournalier", "alertesStock", "performanceProduits", "carnetCreances", "rapportPeriodique"],
       features: {
+        banners: true,
         pos: true,          // ✅ Caisse POS incluse — 0% commission sur ventes physiques
         marketplace: true,  // ✅ Produits visibles sur la marketplace
         productManagement: {
@@ -224,6 +227,11 @@ const SUBSCRIPTION_CONFIG = {
   hasMarketplaceAccess(planName) {
     const plan = SUBSCRIPTION_CONFIG.PLANS[planName];
     return plan ? plan.features.marketplace === true : false;
+  },
+
+  hasBannersAccess(planName) {
+    const plan = SUBSCRIPTION_CONFIG.PLANS[planName];
+    return plan ? plan.features.banners === true : false;
   },
 
   getAgentQuota(planName) {

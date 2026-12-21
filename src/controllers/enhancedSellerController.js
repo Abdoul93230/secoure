@@ -476,10 +476,11 @@ const createSellerWithSubscription = async (req, res) => {
             benefits: resolvedPlanType === 'Starter'
               ? [
                   `✨ ${trialLabel} d'accès gratuit`,
-                  "📦 Jusqu'à 20 produits",
-                  "💬 Support email",
+                  "📦 Jusqu'à 30 produits",
+                  "🛒 Boutique visible sur la marketplace (commission 5 %)",
+                  "🖥️ Caisse POS incluse",
                   "📱 Paiements mobile money",
-                  "🎯 Visibilité marketplace standard"
+                  "💬 Support email"
                 ]
               : resolvedPlanType === 'Pro'
               ? [

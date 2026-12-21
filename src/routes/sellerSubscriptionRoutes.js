@@ -824,8 +824,8 @@ const getPlanBestFor = (planName) => {
   const bestFor = {
     Starter: [
       "Nouvelles boutiques",
-      "Jusqu'à 20 produits",
-      "Commissions réduites"
+      "Jusqu'à 30 produits",
+      "Visible sur la marketplace"
     ],
     Pro: [
       "Boutiques en croissance",

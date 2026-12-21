@@ -3,7 +3,7 @@ const { Produit, Commande, SellerRequest, PricingPlan, TypeProduit } = require('
 
 // Cache mémoire de la liste des vendeurs éligibles (recalculée au plus toutes les 60 s)
 const ELIGIBLE_SELLERS_TTL_MS = 60 * 1000;
-let eligibleSellersCache = { ids: null, expiresAt: 0, pending: null };
+let eligibleSellersCache = { ids: null, premium: null, expiresAt: 0, pending: null };
 
 // Tris autorisés pour les listes client
 const CLIENT_SORTS = {
@@ -59,16 +59,25 @@ class ProductService {
   // Build the set of seller IDs eligible for client-facing display.
   // 2 queries total instead of 1-per-product (was O(n) round-trips).
   async getEligibleSellerIds() {
+    return (await this.getEligibleSellers()).ids;
+  }
+
+  // Vendeurs Pro et Business éligibles : classés avant les Starter et seuls dans l'accueil (s'il y a assez de produits)
+  async getPremiumSellerIds() {
+    return (await this.getEligibleSellers()).premium;
+  }
+
+  async getEligibleSellers() {
     const now = Date.now();
     if (eligibleSellersCache.ids && eligibleSellersCache.expiresAt > now) {
-      return eligibleSellersCache.ids;
+      return eligibleSellersCache;
     }
     // Une seule requête en vol même si plusieurs clients arrivent en même temps
     if (!eligibleSellersCache.pending) {
       eligibleSellersCache.pending = this.computeEligibleSellerIds()
-        .then((ids) => {
-          eligibleSellersCache = { ids, expiresAt: Date.now() + ELIGIBLE_SELLERS_TTL_MS, pending: null };
-          return ids;
+        .then(({ ids, premium }) => {
+          eligibleSellersCache = { ids, premium, expiresAt: Date.now() + ELIGIBLE_SELLERS_TTL_MS, pending: null };
+          return eligibleSellersCache;
         })
         .catch((err) => {
           eligibleSellersCache.pending = null;
@@ -84,22 +93,33 @@ class ProductService {
         { isvalid: true, subscriptionStatus: { $in: ['active', 'trial'] } },
         { _id: 1 }
       ).lean(),
-      // Seuls les plans Pro et Business ont accès à la marketplace
+      // Tous les plans sont visibles sur la marketplace ; Pro et Business passent devant (classement)
       PricingPlan.find(
-        { status: { $in: ['active', 'trial'] }, endDate: { $gte: new Date() }, planType: { $in: ['Pro', 'Business'] } },
-        { storeId: 1 }
+        { status: { $in: ['active', 'trial'] }, endDate: { $gte: new Date() } },
+        { storeId: 1, planType: 1 }
       ).lean()
     ]);
 
     const validSellerIds = new Set(validSellers.map(s => s._id.toString()));
-    const activeStoreIds = new Set(activePlans.map(p => p.storeId?.toString()));
+    const activeStoreIds = new Set();
+    const premiumStoreIds = new Set();
+    for (const p of activePlans) {
+      const id = p.storeId?.toString();
+      if (!id) continue;
+      activeStoreIds.add(id);
+      if (p.planType === 'Pro' || p.planType === 'Business') premiumStoreIds.add(id);
+    }
 
     // Keep only sellers that satisfy both conditions
-    const eligible = [];
+    const ids = [];
+    const premium = [];
     for (const id of validSellerIds) {
-      if (activeStoreIds.has(id)) eligible.push(id);
+      if (activeStoreIds.has(id)) {
+        ids.push(id);
+        if (premiumStoreIds.has(id)) premium.push(id);
+      }
     }
-    return eligible;
+    return { ids, premium };
   }
 
   async getClientVisibleProducts(baseFilter = {}, { page = 1, limit = 40, sort = 'newest' } = {}) {
@@ -114,19 +134,43 @@ class ProductService {
       'subscriptionControl.forcedHidden': { $ne: true }
     };
 
-    // Pertinence : seulement pour une recherche plein texte ; sinon on retombe sur les plus récents
+    // Pertinence : seulement pour une recherche plein texte (classement pur, le client cherche un produit précis)
     const byRelevance = sort === 'relevance' && !!filter.$text;
-    const [products, total] = await Promise.all([
-      (byRelevance
-        ? Produit.find(filter, { score: { $meta: 'textScore' } }).sort({ score: { $meta: 'textScore' }, views: -1, _id: -1 })
-        : Produit.find(filter).sort(CLIENT_SORTS[sort] || CLIENT_SORTS.newest))
-        .skip(skip)
-        .limit(limit)
-        .populate('Clefournisseur', 'name storeName logo subscriptionStatus isvalid')
-        .lean(),
-      Produit.countDocuments(filter)
+    const populate = ['Clefournisseur', 'name storeName logo subscriptionStatus isvalid'];
+    if (byRelevance) {
+      const [products, total] = await Promise.all([
+        Produit.find(filter, { score: { $meta: 'textScore' } })
+          .sort({ score: { $meta: 'textScore' }, views: -1, _id: -1 })
+          .skip(skip).limit(limit).populate(...populate).lean(),
+        Produit.countDocuments(filter)
+      ]);
+      return { products, total, page, limit, pages: Math.ceil(total / limit) };
+    }
+
+    // Listes : produits des vendeurs Pro/Business d'abord, puis ceux des Starter (même tri à l'intérieur)
+    const premiumIds = new Set((await this.getPremiumSellerIds()).map(String));
+    const starterIds = eligibleSellerIds.filter((id) => !premiumIds.has(String(id)));
+    const premiumFilter = { ...filter, Clefournisseur: { $in: [...premiumIds] } };
+    const starterFilter = { ...filter, Clefournisseur: { $in: starterIds } };
+    const order = CLIENT_SORTS[sort] || CLIENT_SORTS.newest;
+
+    const [premiumTotal, starterTotal] = await Promise.all([
+      Produit.countDocuments(premiumFilter),
+      Produit.countDocuments(starterFilter),
     ]);
 
+    let products = [];
+    if (skip < premiumTotal) {
+      products = await Produit.find(premiumFilter).sort(order).skip(skip).limit(limit).populate(...populate).lean();
+    }
+    const remaining = limit - products.length;
+    if (remaining > 0 && starterTotal > 0) {
+      const starterSkip = Math.max(0, skip - premiumTotal);
+      const more = await Produit.find(starterFilter).sort(order).skip(starterSkip).limit(remaining).populate(...populate).lean();
+      products = products.concat(more);
+    }
+
+    const total = premiumTotal + starterTotal;
     return { products, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
@@ -210,23 +254,27 @@ class ProductService {
   }
 
   // Lightweight home feed: random eligible products capped at `limit`
+  // Accueil = emplacement mis en avant : produits Pro/Business ; les Starter complètent seulement s'il en manque
   async getHomeFeed(limit = 40) {
     const eligibleSellerIds = await this.getEligibleSellerIds();
-    const filter = {
+    const premiumIds = new Set((await this.getPremiumSellerIds()).map(String));
+    const base = {
       isDeleted: false,
       isPublished: 'Published',
-      Clefournisseur: { $in: eligibleSellerIds },
       'subscriptionControl.forcedHidden': { $ne: true }
     };
-    const total = await Produit.countDocuments(filter);
-    const skip = total > limit ? Math.floor(Math.random() * (total - limit)) : 0;
+    const fields = '_id name prix prixPromo image1 ClefType Clefournisseur quantite';
+    const pick = async (ids, n) => {
+      if (n <= 0 || ids.length === 0) return [];
+      const filter = { ...base, Clefournisseur: { $in: ids } };
+      const total = await Produit.countDocuments(filter);
+      const skip = total > n ? Math.floor(Math.random() * (total - n)) : 0;
+      return Produit.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(n).select(fields).lean();
+    };
 
-    return await Produit.find(filter)
-      .sort({ createdAt: -1, _id: -1 })
-      .skip(skip)
-      .limit(limit)
-      .select('_id name prix prixPromo image1 ClefType Clefournisseur quantite')
-      .lean();
+    const premium = await pick([...premiumIds], limit);
+    const starter = await pick(eligibleSellerIds.filter((id) => !premiumIds.has(String(id))), limit - premium.length);
+    return premium.concat(starter);
   }
 
   async getProductById(productId, sellerId = null) {
@@ -459,7 +507,15 @@ class ProductService {
   }
 
   async searchByTypeAndSeller(type, seller, { page = 1, limit = 50 } = {}) {
-    const filter = { ClefType: type, Clefournisseur: seller, isDeleted: false, isPublished: 'Published' };
+    // Même règle que la page boutique : vendeur éligible et produit non masqué
+    const eligibleSellerIds = await this.getEligibleSellerIds();
+    if (!eligibleSellerIds.map(String).includes(String(seller))) {
+      return { products: [], total: 0, page, limit, pages: 0 };
+    }
+    const filter = {
+      ClefType: type, Clefournisseur: seller, isDeleted: false, isPublished: 'Published',
+      'subscriptionControl.forcedHidden': { $ne: true },
+    };
     const skip = (page - 1) * limit;
     const [products, total] = await Promise.all([
       Produit.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
